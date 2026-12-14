@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 
 #include "doa.h"
+#include "audio_impact.h"
 #include "mic_capture.h"
 #include "servo.h"
 #include "tracker.h"
@@ -129,6 +130,7 @@ static void mic_task(void *arg)
 
         doa_result_t r;
         doa_process(s_c0, s_c1, s_c2, DOA_FFT_N, &r);
+        audio_impact_feed(s_dma, MIC_WINDOW_PER_CH, &r, servo_is_moving());
 
         /* Phase 2: hand the DOA result to the tracker, which decides
          * whether to move the servo. Tracker applies deadband + clamp
@@ -259,6 +261,7 @@ void app_main(void)
              MIC_SAMPLE_RATE_HZ, DOA_FFT_N, DOA_K, DOA_MAX_LAG);
 
     doa_init();
+    audio_impact_init();
     ESP_ERROR_CHECK(mic_capture_init());
     ESP_ERROR_CHECK(servo_init());
     servo_boot_sweep();   /* visual confirmation of home + range before tracking */

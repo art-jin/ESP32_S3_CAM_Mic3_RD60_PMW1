@@ -48,9 +48,10 @@ static void mirror_to_evlog(uint8_t type, int16_t v1, int16_t v2,
                                 (uint32_t)v1 * 10, v2, conf, diag1, diag2);
         break;
     case AEVT_LYING_SUSPECT:
-        evlog_record(EV_FALL, v1, v2);
+        evlog_record(EV_FALL, 2, v1);
         mqtt_publish_event_diag(MQTT_EVT_LYING_SUSPECT,
-                                (uint32_t)v1, v2, conf, diag1, diag2);
+                                v1 > 0 ? (uint32_t)v1 * 10 : 0, v2,
+                                conf, diag1, diag2);
         break;
     case AEVT_FALL_CLEAR:
         evlog_record(EV_FALL, 0, v1);

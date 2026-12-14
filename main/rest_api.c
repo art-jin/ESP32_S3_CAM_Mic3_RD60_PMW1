@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mode_manager.h"
+#include "audio_impact.h"
 #include "identity.h"
 #include "status.h"
 #include "servo.h"
@@ -1202,6 +1203,7 @@ bool neck_session_mqtt(const char *body, char *reterr, size_t errsz)
         return false;
     }
     bool is_start = (strcmp(state, "start") == 0);
+    audio_impact_set_session(is_start);
     /* resume_sec：缺省 0=永不自动回 TRACK（用户裁决 B 11-26：会话结束
      * 保持指令态直到下次唤醒/人工）；显式给值才自动回（5-3600 钳制）。 */
     int resume_sec = 0;

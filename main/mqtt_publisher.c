@@ -14,6 +14,7 @@
 #include "mqtt_creds.h"
 #include "identity.h"
 #include "evlog.h"
+#include "audio_impact.h"
 
 static const char *TAG = "mqtt";
 
@@ -56,8 +57,10 @@ typedef struct {
     uint32_t range_mm;
     int16_t  az_deg;
     uint8_t  conf;
-    int16_t  spread_mm;   /* fall diag; <0 ⇒ field omitted */
-    int16_t  runs;        /* fall diag; <0 ⇒ field omitted */
+    int16_t  spread_mm;   /* fall diag (lying: duration_s); <0 ⇒ omitted */
+    int16_t  runs;        /* fall diag; <0 ⇒ omitted */
+    bool     has_aud;
+    audio_impact_summary_t aud;
 } neck_evt_t;
 
 static const char *evt_type_str(mqtt_event_type_t t)
@@ -326,8 +329,9 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base,
 static void publisher_task(void *arg)
 {
     neck_evt_t evt;
-    char payload[224];
+    char payload[384];
     char topic[80];
+    static int s_max_payload = 0;
     while (true) {
         if (xQueueReceive(s_evtq, &evt, portMAX_DELAY) != pdTRUE) continue;
 
@@ -340,7 +344,8 @@ static void publisher_task(void *arg)
             continue;
         }
 
-        int n = snprintf(payload, sizeof(payload),
+        int cap = (int)sizeof(payload);
+        int n = snprintf(payload, cap,
             "{\"boots\":%lu,\"seq\":%lu,\"sec\":%lu,\"usec\":%lu,"
             "\"type\":\"%s\",\"range_mm\":%lu,\"az_deg\":%d,\"conf\":%u",
             (unsigned long)evlog_get_boot_count(),
@@ -348,13 +353,43 @@ static void publisher_task(void *arg)
             (unsigned long)evt.sec, (unsigned long)evt.usec,
             evt_type_str(evt.type),
             (unsigned long)evt.range_mm, evt.az_deg, evt.conf);
-        if (evt_is_fall(evt.type) && evt.spread_mm >= 0)
-            n += snprintf(payload + n, sizeof(payload) - n,
-                          ",\"spread_mm\":%d", evt.spread_mm);
-        if (evt_is_fall(evt.type) && evt.runs >= 0)
-            n += snprintf(payload + n, sizeof(payload) - n,
-                          ",\"runs\":%d", evt.runs);
-        n += snprintf(payload + n, sizeof(payload) - n, "}");
+        if (n < 0) n = 0;
+        if (n >= cap) n = cap - 1;
+
+        if (evt_is_fall(evt.type) && evt.spread_mm >= 0 && n < cap - 1) {
+            int w = snprintf(payload + n, cap - n, ",\"spread_mm\":%d", evt.spread_mm);
+            if (w > 0) n = (n + w < cap) ? n + w : cap - 1;
+        }
+        if (evt_is_fall(evt.type) && evt.runs >= 0 && n < cap - 1) {
+            int w = snprintf(payload + n, cap - n, ",\"runs\":%d", evt.runs);
+            if (w > 0) n = (n + w < cap) ? n + w : cap - 1;
+        }
+        if (evt.type == MQTT_EVT_LYING_SUSPECT && evt.spread_mm >= 0 && n < cap - 1) {
+            int w = snprintf(payload + n, cap - n, ",\"duration_s\":%d", evt.spread_mm);
+            if (w > 0) n = (n + w < cap) ? n + w : cap - 1;
+        }
+        if (evt.has_aud && n < cap - 1) {
+            int w = snprintf(payload + n, cap - n,
+                ",\"aud_imp_db\":%d,\"aud_crest\":%u,\"aud_ago_ms\":%d,"
+                "\"aud_az\":%d,\"aud_match\":%d,\"aud_speech\":%u,\"aud_sess\":%u",
+                evt.aud.imp_db, (unsigned)evt.aud.crest_x10, evt.aud.ago_ms,
+                evt.aud.az_deg, evt.aud.az_match,
+                (unsigned)evt.aud.speech_cnt, (unsigned)evt.aud.in_session);
+            if (w > 0) n = (n + w < cap) ? n + w : cap - 1;
+        }
+        if (n < cap - 1) {
+            int w = snprintf(payload + n, cap - n, "}");
+            if (w > 0) n = (n + w < cap) ? n + w : cap - 1;
+        } else {
+            payload[cap - 2] = '}';
+            payload[cap - 1] = '\0';
+            n = cap - 1;
+        }
+        if (n > s_max_payload) {
+            s_max_payload = n;
+            ESP_LOGI(TAG, "payload peak len=%d/%dB (%s)",
+                     s_max_payload, cap, evt_type_str(evt.type));
+        }
 
         snprintf(topic, sizeof(topic), "%s", s_topic_events);
         int msg_id = esp_mqtt_client_publish(s_client, topic, payload, n, 1, 0);
@@ -363,7 +398,7 @@ static void publisher_task(void *arg)
             ESP_LOGW(TAG, "publish %s seq=%u failed (%d), dropped=%u",
                      evt_type_str(evt.type), evt.seq, msg_id, s_dropped);
         } else {
-            ESP_LOGI(TAG, "→ %s %s", evt_type_str(evt.type), payload);
+            ESP_LOGI(TAG, "→ %s (%dB) %s", evt_type_str(evt.type), n, payload);
         }
     }
 }
@@ -471,7 +506,12 @@ bool mqtt_publish_event_diag(mqtt_event_type_t type, uint32_t range_mm,
         .conf = conf,
         .spread_mm = spread_mm,
         .runs = runs,
+        .has_aud = false,
     };
+    if (type == MQTT_EVT_FALL_SUSPECT || type == MQTT_EVT_LYING_SUSPECT) {
+        audio_impact_query(az_deg, &evt.aud);
+        evt.has_aud = true;
+    }
     struct timeval tv;
     gettimeofday(&tv, NULL);
     if (tv.tv_sec >= TIME_SYNC_MIN_SEC) {

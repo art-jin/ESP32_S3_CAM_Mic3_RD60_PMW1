@@ -345,6 +345,26 @@ static int64_t s_fall_last_us = -1;
 #define LYING_TOTAL_US   90000000LL   /* 90s */
 #define LYING_RANGE_MM   500          /* 地面高度（1.5m 安装 ÷ 3） */
 static int64_t s_lying_start_us = -1;  /* absent/low 起始时刻 */
+static int16_t  s_fall_anchor_az = 0;       /* [0, 360) 触发 fall_suspect 时的房间方位角 */
+static uint16_t s_fall_anchor_range_mm = 0; /* 触发 fall_suspect 时的 med(mm) */
+static bool     s_fall_anchor_valid = false;
+
+static int fall_near_gate_mm(void)
+{
+    const uint16_t mh_cm = mode_manager_get_mount_height_cm();
+    if (!mh_cm) return 0;
+    int h_mm = (int)mh_cm * 10;
+    int g = h_mm * 9 / 10;
+    int ga = h_mm - 150;
+    return (ga < g) ? ga : g;
+}
+
+static void fall_clear_anchor(void)
+{
+    s_fall_anchor_az = 0;
+    s_fall_anchor_range_mm = 0;
+    s_fall_anchor_valid = false;
+}
 
 static void fall_reset(void)
 {
@@ -352,6 +372,7 @@ static void fall_reset(void)
     s_fall_idx = 0;
     s_fall_qual_us = -1;
     s_fall_clear_v = 0;
+    fall_clear_anchor();
 }
 
 int radar_get_fall_state(void)
@@ -371,6 +392,11 @@ static void fall_fire(int16_t range_cm, int16_t ang, uint8_t rbc,
     s_fall_clear_v = 0;
     s_lying_start_us = -1;   /* R25-P1: 重置躺地计时 */
     int16_t az = (int16_t)(RADAR_AZ_OFFSET_DEG + RADAR_AZ_SCALE * (float)ang);
+    while (az < 0) az += 360;
+    while (az >= 360) az -= 360;
+    s_fall_anchor_az = az;
+    s_fall_anchor_range_mm = (uint16_t)(range_cm > 0 ? range_cm * 10 : 0);
+    s_fall_anchor_valid = true;
     if (mode_manager_get_fall_shadow()) {
         /* R25-P0 影子模式（3-7 天系数采集期）：判定照跑，事件不进告警链，
          * 证据发 shadow topic 供离线定分位数 */
@@ -442,29 +468,17 @@ static void fall_feed(bool valid, radar_tgt_state_t st,
     }
 
     if (s_fall_state == RADAR_FALL_SUSPECT) {
-        /* R25-P1: 低距离躺地 — 目标可见但在地面高度持续 90s。
-         * 98 E-6：门槛随安装高度——h 已配置用近距门控 min(h×0.9,h−150mm)
-         * （与 qualify 入口同一判断，mm），否则维持 500 硬编码。 */
-        int lying_gate_mm = LYING_RANGE_MM;
-        {
-            const uint16_t mh = mode_manager_get_mount_height_cm();
-            if (mh) {
-                int g = (int)mh * 9 / 10;
-                int ga = (int)mh - 150;
-                if (ga < g) g = ga;
-                lying_gate_mm = g;
-            }
-        }
-        if (rmm < lying_gate_mm) {
+        /* R25-P1 + docs/100 E-1: 低距离躺地统一维持 LYING_RANGE_MM(500) */
+        if (rmm < LYING_RANGE_MM) {
             if (s_lying_start_us < 0) s_lying_start_us = now;
             if (now - s_lying_start_us >= LYING_TOTAL_US) {
+                int16_t dur_s = (int16_t)((now - s_lying_start_us) / 1000000LL);
+                int16_t out_az = s_fall_anchor_valid ? s_fall_anchor_az
+                                                     : (int16_t)s_target.azimuth_deg;
                 events_push_diag(AEVT_LYING_SUSPECT,
-                                 (int16_t)((now - s_lying_start_us) / 1000000LL),
-                                 (int16_t)(rmm / 10), rbc,
-                                 (int16_t)s_fall_spread, -1);
-                ESP_LOGW(TAG, "LYING SUSPECT (low %dmm for %llds)",
-                         rmm,
-                         (long long)((now - s_lying_start_us) / 1000000LL));
+                                 (int16_t)(rmm / 10), out_az, rbc, dur_s, 1);
+                ESP_LOGW(TAG, "LYING SUSPECT (low %dmm az=%d° for %ds)",
+                         rmm, out_az, dur_s);
                 s_fall_state = RADAR_FALL_IDLE;
                 fall_reset();
                 s_lying_start_us = -1;
@@ -591,21 +605,12 @@ static void fall_feed(bool valid, radar_tgt_state_t st,
     int16_t ang_std = ang_n ?
         (int16_t)__builtin_sqrtf(ang_var / ang_n) : 0;
 
-    /* 98 ① 近距不可能躺地门控（docs/98 v1.1 E-1：min(h×0.9, h−150mm)）：
-     * 躺地最近反射点（脚）斜距 ≥ h；ring 中值低于门控=目标在雷达脚下
-     * （站/坐贴近），物理上不可能躺地 → 不进 qualify。只拦入口，已
-     * latched 的 SUSPECT 走上面的 clear 路径不受影响。h 未配置跳过。 */
-    bool near_field = false;
-    if (mh_cm) {
-        int gate = (int)(mh_cm * 9 / 10);
-        int gate_abs = (int)mh_cm - 15;
-        if (gate_abs < gate) gate = gate_abs;
-        if ((int)(med / 10.0f) < gate) near_field = true;
-    }
+    int near_gate_mm = fall_near_gate_mm();
+    bool near_field = (near_gate_mm > 0) && (med < (float)near_gate_mm);
 
+    /* docs/100 F-3: 按 R25 结论删除已证伪的 ang_std OR 入口 */
     bool qualify = !near_field && spread >= spread_threshold && any_motion &&
-                   (runs >= FALL_CROSS_MIN ||
-                    (ang_n && ang_std >= FALL_ANG_STD_MIN));
+                   runs >= FALL_CROSS_MIN;
     if (qualify && s_fall_qual_us < 0) {
         /* R25 影子日志：正样本特征值 */
         ESP_LOGI(TAG, "fall feat(+): med=%.0fmm spread=%d(th=%d) runs=%d "
@@ -954,11 +959,17 @@ static void radar_task(void *arg)
                 if (now - s_lying_start_us >= LYING_TOTAL_US) {
                     int16_t absent_s =
                         (int16_t)((now - s_lying_start_us) / 1000000LL);
-                    events_push(AEVT_LYING_SUSPECT, absent_s,
-                                (int16_t)(s_target.range_mm / 10));
-                    ESP_LOGW(TAG, "LYING SUSPECT (%s, %ds)",
+                    int16_t range_cm = (s_target.valid && s_target.range_mm > 0)
+                        ? (int16_t)(s_target.range_mm / 10)
+                        : (int16_t)(s_fall_anchor_range_mm / 10);
+                    int16_t out_az = s_fall_anchor_valid
+                        ? s_fall_anchor_az : (int16_t)s_target.azimuth_deg;
+                    events_push_diag(AEVT_LYING_SUSPECT, range_cm, out_az,
+                                     s_target.valid ? s_target.rb_conf : 0,
+                                     absent_s, s_target.valid ? 1 : 0);
+                    ESP_LOGW(TAG, "LYING SUSPECT (%s, %ds, range=%dcm az=%d°)",
                              s_target.valid ? "low_range" : "absent",
-                             absent_s);
+                             absent_s, range_cm, out_az);
                     s_fall_state = RADAR_FALL_IDLE;
                     fall_reset();
                     s_lying_start_us = -1;
