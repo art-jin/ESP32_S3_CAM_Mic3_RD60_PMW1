@@ -83,6 +83,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 360px;gap:12px;padding:12px;m
       </div>
       <span class="small">实验·推断ID（软件聚类，非雷达原生身份；幻影反射体也会成轨）</span>
     </div>
+    <div id="diag" style="font:11px ui-monospace,monospace;color:#d29922;padding:2px 6px;white-space:pre-wrap;min-height:14px"></div>
     <canvas id="ppi"></canvas>
     <div id="evlog"></div>
   </div>
@@ -223,10 +224,15 @@ async function api(path,body){
 async function pollStatus(){
   if(!DEV)return;
   try{
-    const r=await fetch("/api/status"+qs(""));if(!r.ok)throw 0;
+    const r=await fetch("/api/status"+qs(""));if(!r.ok)throw new Error("status http "+r.status);
     const s=await r.json();
-    setOnline(true);render(s);
-  }catch(e){setOnline(false);}
+    setOnline(true);
+    try{render(s);window._diagOk=(window._diagOk||0)+1;}
+    catch(re){window._diagErr="render: "+(re&&re.message)+" @ "+((re&&re.stack||"").split("\n")[1]||"").trim();}
+  }catch(e){setOnline(false);window._diagErr="poll: "+(e&&e.message||e);}
+  const d=document.getElementById("diag");
+  if(d){const c=document.getElementById("ppi"),rc=c.getBoundingClientRect();
+    d.textContent="DEV="+DEV+" poll="+(window._diagOk||0)+" cv="+Math.round(rc.width)+"x"+Math.round(rc.height)+(window._diagErr?" ERR="+window._diagErr:"")+(window._st&&window._st.radar&&window._st.radar.target?" tgt="+window._st.radar.target.range_mm:" no-tgt");}
 }
 async function pollEvents(){
   if(!DEV)return;
