@@ -10,6 +10,17 @@
 - [ ] 新板已接好硬件（雷达 TX/RX **先核对再上电**——TX-TX 互顶可烧模块，2026-11-04 anan 台架第一只雷达即此退役）
 - [ ] 4.2 屏换其他面板时确认 VCI=3.3V（5V 过压死屏前科）
 
+### 0.1 EXB 扩展板装配三坑（2026-12-14 redwolf 新板实录，症状→根因）
+
+| 症状 | 根因 | 处置 |
+|---|---|---|
+| 舵机不转 + 3DMIC 三路 `ac 937/937/937 ρ01=1.00` 死电平 + 雷达 `rx=0B stray=0` + 插扩展板 `USBC1` 完全不枚举 | 核心板**错位 1 格插进 P3/P4（普通 S3 母座）**，左右排针全不对位 | 断电归位到 **P1/P2（"ESP32-S3-CAM 核心板接口"）**，两排压紧 |
+| 3DMIC CLK1/DAT1（GPIO2/GPIO1）被拉死 | 扩展板跳帽 **P7（电位器）=GPIO1、P8（DHT11）=GPIO2** 与麦阵列冲突 | **拔掉 P7/P8** |
+| 墨水屏 `busy_pullup=0` 恒低、`UPDATE_ENGAGED=0`、`clear_ms≈15.7s` 空超时 | v1.4 驱动板 **`CS1` 接到了 GPIO16、`RST` 接到了 GPIO15**（CS 永不拉低且每次 SPI 都复位屏） | **`CS1→GPIO15`、`RST→GPIO16`** |
+| FPC 反面试插后 `busy_idle=0` 且仍 `UPDATE_ENGAGED=0` | 反插把 GND 镜像到 BUSY | **正面（金手指朝扣具）才对** |
+
+排查工具：`POST /api/epd/wiring`（busy_pullup/idle/reset_reaction）、`POST /api/epd/sweep`（引脚矩阵）、`POST /api/epd/recover`（100ms 深复位后 `busy_after`）。正常运行时插**扩展板 `USBC1`**（D1 单向隔离，插主板口外设 5V 不通）。
+
 ## 1. Broker 开户（SSH，照 aliyun-broker-ops 配方）
 
 ```bash
