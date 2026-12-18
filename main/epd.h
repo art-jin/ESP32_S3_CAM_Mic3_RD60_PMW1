@@ -20,7 +20,8 @@
                          * 运行时访问器 epd_width()/epd_height()/epd_buf_size() */
 
 /* Panel variant: 运行时选择（epd_geom.c 面板表，identity NVS epd_panel 注入，
- * 编译默认 4.2）。5.83" FPC-8601B UC8179-V2 / 4.2" P420016-MF1。 */
+ * 编译默认 4.2）。4.2" P420016-MF1 / 5.83" FPC-8601B UC8179-V2 /
+ * 7.5" HINK-E075A07-A0 SSD1677 880x528。 */
 
 /* Returns false when init failed (BUSY timeout — usually panel absent). */
 bool epd_init(void);

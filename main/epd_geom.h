@@ -13,6 +13,7 @@
 typedef enum {
     EPD_PANEL_P42_V2 = 1,   /* 4.2" P420016-MF1 UC8179 家族 400x300 */
     EPD_PANEL_P583   = 2,   /* 5.83" FPC-8601B UC8179-V2 648x480 */
+    EPD_PANEL_P75    = 3,   /* 7.5" HINK-E075A07-A0 SSD1677 880x528 (GDEH075Z90 同门) */
 } epd_panel_t;
 
 /* 编译默认（R26-2 用户裁决：4.2 失败可见——5.83 几何喂 4.2 屏=PON 挂死，
@@ -22,12 +23,13 @@ typedef enum {
 void          epd_geom_set(epd_panel_t p);   /* app init 注入（幂等） */
 epd_panel_t   epd_panel_current(void);
 bool          epd_panel_is_583(void);
+bool          epd_panel_is_75(void);
 
 int           epd_width(void);               /* px */
 int           epd_height(void);
 int           epd_buf_size(void);            /* width/8*height 每平面字节 */
 
 /* 全表最大平面字节数（静态/编译期缓冲上界；表驱断言保证 ≤ 此值） */
-#define EPD_BUF_MAX 38880
+#define EPD_BUF_MAX 58080
 
 #endif

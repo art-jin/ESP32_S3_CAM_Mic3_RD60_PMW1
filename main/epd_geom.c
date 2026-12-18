@@ -18,34 +18,40 @@ typedef struct {
 #define P42_H 300
 #define P583_W 648
 #define P583_H 480
+#define P75_W 880
+#define P75_H 528
 
 static const panel_row_t k_panels[] = {
     { EPD_PANEL_P42_V2, P42_W, P42_H },
     { EPD_PANEL_P583,   P583_W, P583_H },
+    { EPD_PANEL_P75,    P75_W, P75_H },
 };
 
-_Static_assert(P42_W % 8 == 0 && P583_W % 8 == 0,
+_Static_assert(P42_W % 8 == 0 && P583_W % 8 == 0 && P75_W % 8 == 0,
                "panel width must be byte-aligned");
 _Static_assert(P42_W / 8 * P42_H == 15000, "4.2 plane bytes");
 _Static_assert(P583_W / 8 * P583_H == 38880, "5.83 plane bytes");
-_Static_assert(P42_W / 8 * P42_H <= EPD_BUF_MAX && P583_W / 8 * P583_H <= EPD_BUF_MAX,
+_Static_assert(P75_W / 8 * P75_H == 58080, "7.5 plane bytes");
+_Static_assert(P42_W / 8 * P42_H <= EPD_BUF_MAX && P583_W / 8 * P583_H <= EPD_BUF_MAX &&
+               P75_W / 8 * P75_H <= EPD_BUF_MAX,
                "EPD_BUF_MAX must cover table");
 
 static epd_panel_t s_panel = EPD_PANEL_COMPILE_DEFAULT;
 
 void epd_geom_set(epd_panel_t p)
 {
-    if (p == EPD_PANEL_P42_V2 || p == EPD_PANEL_P583)
+    if (p == EPD_PANEL_P42_V2 || p == EPD_PANEL_P583 || p == EPD_PANEL_P75)
         s_panel = p;
 }
 
 epd_panel_t epd_panel_current(void)
 {
 #if defined(EPD_GEOM_HOST)
-    /* harness：env 注入（"1"=4.2 "2"=5.83），覆盖编译默认 */
+    /* harness：env 注入（"1"=4.2 "2"=5.83 "3"=7.5），覆盖编译默认 */
     const char *e = getenv("EPD_PANEL");
     if (e && e[0] == '1') return EPD_PANEL_P42_V2;
     if (e && e[0] == '2') return EPD_PANEL_P583;
+    if (e && e[0] == '3') return EPD_PANEL_P75;
 #endif
     return s_panel;
 }
@@ -53,6 +59,11 @@ epd_panel_t epd_panel_current(void)
 bool epd_panel_is_583(void)
 {
     return epd_panel_current() == EPD_PANEL_P583;
+}
+
+bool epd_panel_is_75(void)
+{
+    return epd_panel_current() == EPD_PANEL_P75;
 }
 
 static const panel_row_t *row(void)
@@ -66,4 +77,4 @@ static const panel_row_t *row(void)
 int epd_width(void)    { return row()->width; }
 int epd_height(void)   { return row()->height; }
 int epd_buf_size(void) { return row()->width / 8 * row()->height; }
-int epd_buf_max(void)  { return 38880; }
+int epd_buf_max(void)  { return 58080; }

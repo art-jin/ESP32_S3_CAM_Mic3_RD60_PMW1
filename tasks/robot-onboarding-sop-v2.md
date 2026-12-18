@@ -24,6 +24,8 @@
 
 ### 硬件/装配（4 条）
 1. **EXB 扩展板双母座**：核心板必须插 `P1/P2`（"ESP32-S3-CAM 核心板接口"）；错位 1 格落到 `P3/P4` 侧 → 舵机不转、3DMIC 三路死电平（`ac 937/937/937 ρ01=1.00`）、雷达 `rx=0B stray=0`、插扩展板 USBC1 也不枚举。**症状=左侧排针全部外设同时死，右侧全活** → 先查主板对齐。
+   - **新板首烧 USB 不枚举**（12-18 doctor 实录，redwolf 新板同款）：USBC1 走 ESP32-S3 **原生 USB**，出厂固件控制台在 UART0、不开 USB-Serial-JTAG → Mac 看不到任何设备。处置：**按住 BOOT(IO0) → 点一下 RST(EN) 松开 → 松开 BOOT** → ROM 下载模式枚举 `/dev/cu.usbmodem*`（ioreg 见 `idVendor 12346`）。烧入本固件（`CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y`）后上电自枚举，不再按键。pyserial 复位抓横幅时 **DTR 必须全程 False**（置 True = IO0 拉低 = 又进下载模式）；zsh 下 `ls a* b*` 一个不匹配整条失败，用 `ls /dev/cu.* | grep`；别用 `head` 截 `idf.py flash` 输出（SIGPIPE 会中断烧录，用 `tail`）。
+   - **外设 5V 三联征**（12-18 doctor 实录）：舵机 PWM 正常但不转 + 雷达 `rx=0B` + 屏 BUSY 恒低/刷新 14 ms 即中止 → 三个都是**外设 5V 轨**（USBC1 经 D1 供电，核心板口只供核心板）的客户；三麦走 3V3 所以半活，别被它误导为"排针通了"。先确认线在 USBC1、电源开关/DC 口状态，再量舵机座 5V。
 2. **P7/P8 跳帽必拔**：扩展板电位器跳帽 `P7`=GPIO1、DHT11 跳帽 `P8`=GPIO2，撞 3DMIC `DAT1/CLK1`。
 3. **屏驱动板 CS/RST 接反**：v1.4 板 `CS1→GPIO15`、`RST→GPIO16`；接反症状 `busy_pullup=0` 恒低 + `UPDATE_ENGAGED=0` + `clear_ms≈15.7s` 空超时。FPC 反面试插会现 `busy_idle=0`（GND 镜像）——**正面才对**。`epd_panel=2` 探针对 4.2 屏无意义，别用它判极性。
 4. **喇叭无声先信 A/B，别信推断**：软件全绿（codec/PA `PIN_4=1`/I2S/解码）仍无声时，回读 `esp_io_expander_get_level(PIN_4)` 返回 `bit4=0`——这次是扩展板/PA 使能**接触不良**，拆动后恢复。用户说"之前有声"要当真：切云端对照时固件变量没排除，**必须刷回旧固件做真 A/B**。

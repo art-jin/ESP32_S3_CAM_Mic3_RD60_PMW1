@@ -1,10 +1,11 @@
-/* epd.c — e-ink register-level drivers, ported from ArtInk4 (both panels
- * bench-verified there on the same bench):
+/* epd.c — e-ink register-level drivers:
  *   - 5.83" 648x480 B/W/R, FPC-8601B, UC8179/GD7965 (BUSY read needs the
- *     0x71 FLG command first; LOW = busy; ~20 s full refresh)
- *   - 4.2" 400x300 B/W/R, Hink-E042A48-A1, SSD1683 (BUSY LOW = busy; RST
- *     low pulse must stay ~2 ms — longer may power-cycle the adapter LDO)
- * Panel variant is selected in board_config.h (EPD_PANEL_5IN83).
+ *     0x71 FLG command first; LOW = busy; ~20 s full refresh) — ArtInk4 port
+ *   - 4.2" 400x300 B/W/R, P420016-MF1 SSD1683 (BUSY HIGH = busy; RST low
+ *     pulse must stay ~2 ms — longer may power-cycle the adapter LDO)
+ *   - 7.5" 880x528 B/W/R, HINK-E075A07-A0 SSD1677 (BUSY HIGH = busy) —
+ *     GoodDisplay GDEH075Z90 demo port, 2026-12-18
+ * Panel variant is selected at runtime (epd_geom.c table, NVS epd_panel).
  *
  * Bench-earned invariants (2026-10-27):
  *   - spi_bus_initialize must run exactly once per boot (s_spi_inited).
@@ -495,25 +496,167 @@ void epd_sleep_42(void)
 }
 
 
-/* ===== R26-A2: 运行时面板分派（91 v1.1 切片 A）===== */
+/* ===== 7.5" HINK-E075A07-A0 880x528 B/W/R — SSD1677 (GoodDisplay GDEH075Z90
+ * 同门). Ported from the GoodDisplay A32-GDEH075Z90R demo (ESP32 port:
+ * palaniraja gist ad95c518, lit on this very FPC; GxEPD2_750c_Z90 runs the
+ * same sequence). Stock SSD16xx init — unlike the 4.2" P420016 branch this
+ * COG takes 0x01 driver output, 0x0C soft-start, 0x46/0x47 OTP auto-load and
+ * the init-time 0x22←0xB1 waveform load. BUSY HIGH = busy (same as 4.2").
+ * Red plane wire polarity is the STOCK one (1 = red — the demo's clean frame
+ * writes 0x00 to 0x26); the 4.2" COG's inverted wire does not apply here.
+ * 2026-12-18 first cut for the 博士 neck on the ArtInk58 v1.5 board. ===== */
+
+static void hw_reset_75(void)
+{
+    /* Same timing as 4.2": the ~2 ms low pulse protects the adapter LDO. */
+    gpio_set_level(PIN_RES, 1);
+    vTaskDelay(pdMS_TO_TICKS(200));
+    gpio_set_level(PIN_RES, 0);
+    esp_rom_delay_us(2000);
+    gpio_set_level(PIN_RES, 1);
+    vTaskDelay(pdMS_TO_TICKS(200));
+}
+
+static bool wait_idle_75(int cap_ms)
+{
+    int ms = 0;
+    while (gpio_get_level(PIN_BUSY)) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        ms += 10;
+        if (ms > cap_ms) return false;
+    }
+    return true;
+}
+
+static bool panel_reinit_75(void)
+{
+    const int h1 = epd_height() - 1;   /* 527 */
+    const int w1 = epd_width() - 1;    /* 879 — SSD1677 x-end is two bytes */
+    hw_reset_75();
+    wait_idle_75(5000);
+    send_cmd(0x12);                    /* SW reset */
+    if (!wait_idle_75(15000)) return false;
+    send_cmd(0x46); send_data(0xF7);   /* OTP auto-load */
+    wait_idle_75(5000);
+    send_cmd(0x47); send_data(0xF7);
+    wait_idle_75(5000);
+    send_cmd(0x0C);                    /* soft start */
+    send_data(0xAE); send_data(0xC7); send_data(0xC3);
+    send_data(0xC0); send_data(0x40);
+    send_cmd(0x01);                    /* driver output: MUX 527, G0→G527 */
+    send_data(h1 & 0xFF); send_data(h1 >> 8); send_data(0x00);
+    send_cmd(0x11); send_data(0x01);   /* data entry: X inc, Y dec */
+    send_cmd(0x44);                    /* x window 0..879 */
+    send_data(0x00); send_data(0x00);
+    send_data(w1 & 0xFF); send_data(w1 >> 8);
+    send_cmd(0x45);                    /* y window 527→0 (first row = top) */
+    send_data(h1 & 0xFF); send_data(h1 >> 8);
+    send_data(0x00); send_data(0x00);
+    send_cmd(0x3C); send_data(0x01);   /* border: LUT1 white */
+    send_cmd(0x18); send_data(0x80);
+    send_cmd(0x22); send_data(0xB1);   /* load temp + waveform from OTP */
+    send_cmd(0x20);
+    vTaskDelay(pdMS_TO_TICKS(10));     /* let BUSY assert before the idle poll */
+    if (!wait_idle_75(15000)) return false;
+    send_cmd(0x4E); send_data(0x00); send_data(0x00);
+    send_cmd(0x4F); send_data(h1 & 0xFF); send_data(h1 >> 8);
+    return true;
+}
+
+static bool start_update_and_wait_75(void)
+{
+    send_cmd(0x22);                    /* OTP full refresh */
+    send_data(0xF7);
+    send_cmd(0x20);
+    /* Two-phase wait — the ArtInk58 invariant: tri-color LUT busy assert can
+     * lag by seconds; an immediate poll reads "idle" and the next frame then
+     * stomps a refreshing panel. */
+    bool engaged = false;
+    for (int ms = 0; ms < 15000; ms += 10) {
+        if (gpio_get_level(PIN_BUSY)) { engaged = true; break; }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    bool done = wait_idle_75(120000);
+    evlog_record(EV_EPD, EPD_PHASE_UPDATE_ENGAGED, engaged ? 1 : 0);
+    return done;
+}
+
+static bool epd_init_75(void)
+{
+    ensure_buses();
+    if (!panel_reinit_75()) {
+        ESP_LOGE(TAG, "no idle after init — check power/wiring (BUSY=%d)",
+                 read_busy());
+        evlog_record(EV_EPD, EPD_PHASE_INIT_FAIL, read_busy());
+        return false;
+    }
+    ESP_LOGI(TAG, "HINK-E075A07 7.5 SSD1677 init done");
+    evlog_record(EV_EPD, EPD_PHASE_INIT_OK, read_busy());
+    return true;
+}
+
+static void epd_clear_75(void)
+{
+    uint8_t *buf = malloc(epd_buf_size());
+    if (!buf) return;
+    panel_reinit_75();
+    memset(buf, 0xFF, epd_buf_size());
+    send_cmd(0x24);                    /* BW plane: all white */
+    send_buf(buf, epd_buf_size());
+    memset(buf, 0x00, epd_buf_size());
+    send_cmd(0x26);                    /* RED plane: none (wire 1 = red) */
+    send_buf(buf, epd_buf_size());
+    free(buf);
+    start_update_and_wait_75();
+}
+
+static void epd_display_75(const uint8_t *bw, const uint8_t *red)
+{
+    /* Per-frame reinit, as the demo does: the task may have slept the panel,
+     * and the COG cursor is only trusted straight after a reset. ~1 s
+     * against a ~25 s refresh. */
+    panel_reinit_75();
+    send_cmd(0x24);
+    send_buf(bw, epd_buf_size());
+    send_cmd(0x26);
+    send_buf(red, epd_buf_size());
+    start_update_and_wait_75();
+}
+
+static void epd_sleep_75(void)
+{
+    send_cmd(0x10);
+    send_data(0x01);
+}
+
+
+/* ===== R26-A2: 运行时面板分派（91 v1.1 切片 A；2026-12-18 三档）===== */
 bool epd_init(void)
 {
-    return epd_panel_is_583() ? epd_init_5() : epd_init_42();
+    if (epd_panel_is_583()) return epd_init_5();
+    if (epd_panel_is_75())  return epd_init_75();
+    return epd_init_42();
 }
 
 void epd_clear(void)
 {
-    if (epd_panel_is_583()) epd_clear_5(); else epd_clear_42();
+    if (epd_panel_is_583()) { epd_clear_5(); return; }
+    if (epd_panel_is_75())  { epd_clear_75(); return; }
+    epd_clear_42();
 }
 
 void epd_display(const uint8_t *bw, const uint8_t *red)
 {
-    if (epd_panel_is_583()) epd_display_5(bw, red); else epd_display_42(bw, red);
+    if (epd_panel_is_583()) { epd_display_5(bw, red); return; }
+    if (epd_panel_is_75())  { epd_display_75(bw, red); return; }
+    epd_display_42(bw, red);
 }
 
 void epd_sleep(void)
 {
-    if (epd_panel_is_583()) epd_sleep_5(); else epd_sleep_42();
+    if (epd_panel_is_583()) { epd_sleep_5(); return; }
+    if (epd_panel_is_75())  { epd_sleep_75(); return; }
+    epd_sleep_42();
 }
 
 void epd_display_planes(const uint8_t *bw, const uint8_t *red, int which)

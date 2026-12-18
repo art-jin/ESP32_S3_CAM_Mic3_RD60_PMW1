@@ -124,12 +124,12 @@ const char *identity_wifi_pass(int slot)
 int identity_epd_panel(void)
 {
     ensure_loaded();
-    return (s_panel == 1 || s_panel == 2) ? s_panel : 0;
+    return (s_panel >= 1 && s_panel <= 3) ? s_panel : 0;
 }
 
 esp_err_t identity_set_epd_panel(int panel)
 {
-    if (panel != 1 && panel != 2) return ESP_ERR_INVALID_ARG;
+    if (panel < 1 || panel > 3) return ESP_ERR_INVALID_ARG;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
@@ -143,7 +143,7 @@ esp_err_t identity_set_epd_panel(int panel)
     if (err == ESP_OK) {
         s_panel = panel;
         ESP_LOGI(TAG, "epd_panel set -> %d (%s)", panel,
-                 panel == 2 ? "5.83" : "4.2");
+                 panel == 3 ? "7.5" : panel == 2 ? "5.83" : "4.2");
     } else {
         ESP_LOGE(TAG, "epd_panel write/verify failed: %s",
                  esp_err_to_name(err));

@@ -1347,14 +1347,14 @@ static esp_err_t handler_identity_post(httpd_req_t *req)
     const char *w1s     = json_get_str(body, "wifi1_ssid",       v_w1s,    sizeof(v_w1s))    && v_w1s[0]    ? v_w1s    : NULL;
     const char *w1p     = json_get_str(body, "wifi1_pass",       v_w1p,    sizeof(v_w1p))    && v_w1p[0]    ? v_w1p    : NULL;
 
-    /* R26-A1: epd_panel 单键可改（1=4.2 2=5.83），与 MQTT 身份解耦 */
+    /* R26-A1: epd_panel 单键可改（1=4.2 2=5.83 3=7.5），与 MQTT 身份解耦 */
     char v_panel[8];
     const char *panel_s = json_get_str(body, "epd_panel", v_panel,
                                        sizeof(v_panel)) && v_panel[0]
                               ? v_panel : NULL;
     int panel = panel_s ? atoi(panel_s) : 0;
-    if (panel && (panel < 1 || panel > 2)) {
-        send_error(req, 400, "bad_panel", "epd_panel must be 1(4.2) or 2(5.83)");
+    if (panel && (panel < 1 || panel > 3)) {
+        send_error(req, 400, "bad_panel", "epd_panel must be 1(4.2), 2(5.83) or 3(7.5)");
         return ESP_OK;
     }
 
