@@ -212,7 +212,7 @@ static void draw_lines_page(uint8_t *bw, uint8_t *red,
 
     /* 5.83(epd_height()≥400): 消息块垂直居中(微偏上)而非顶部堆叠,
      * 且全部行 2x 字号——400×300 时顶部起排 1x 即可。 */
-    bool large = (epd_height() >= 400);
+    bool large = (epd_tier() >= EPD_TIER_LARGE);
     int body_h = 0;
     for (int i = 0; i < n_lines; i++)
         body_h += large ? 56 : (i == hero_index ? 56 : LINE_H);
@@ -300,7 +300,7 @@ static void render_lines_from_json(uint8_t *bw, uint8_t *red,
         font.draw_hv_line = u8g2_draw_hv_line;
         draw_title_bar(&font, title);
 
-        bool large = (epd_height() >= 400);
+        bool large = (epd_tier() >= EPD_TIER_LARGE);
         int content_h = epd_height() - TITLE_H;
 
         draw_weather_icon(rows[0], epd_width() / 2,
@@ -444,7 +444,7 @@ static void draw_card(u8g2_font_t *font, int x0, int y0, int w, int h,
 {
     /* 5.83(≥400h): 标签/数值用 wqy16 2x(32px), 副标签 wqy16 1x(16px);
      * 垂直偏移改比例化填充大卡片; 图标偏移随卡片高度。 */
-    bool large = (epd_height() >= 400);
+    bool large = (epd_tier() >= EPD_TIER_LARGE);
     int ts = large ? 2 : 1;
 
     if (c->alarm) frame_rect(x0, y0, x0 + w - 1, y0 + h - 1, CLR_RED, 4);
@@ -602,7 +602,7 @@ static void render_medgrid(uint8_t *bw, uint8_t *red, const char *payload)
     draw_title_bar(&font, "本周服药");
 
     /* 5.83(≥400h): 日期/槽位标签 2x(32px), 图例 2x, 格子自动放大无需改 */
-    bool large = (epd_height() >= 400);
+    bool large = (epd_tier() >= EPD_TIER_LARGE);
     int ts = large ? 2 : 1;
 
     cJSON *root = cJSON_Parse(payload);
@@ -703,13 +703,12 @@ static void apply_month_decor(uint8_t *bw, uint8_t *red,
 {
     g_bw = bw; g_red = red;
 
-    bool large = (epd_height() >= 400);
-    /* 数字 2x + sq 52 与 epd_calendar.c draw_month_days 同步(5.83 吋,
-     * 擦除块/重画字号不同步会留 1x 残影)。 */
-    int ns = large ? 2 : 1;
-    int margin = 6;
-    int wh_y = large ? 44 : 32;
-    int wh_h = large ? 30 : 22;
+    /* 格子几何与数字倍数全部取自月历基座(epd_calendar_metrics)，两处不同步
+     * 会留 1x 残影(5.83 实录)。 */
+    const epd_cal_metrics_t *cm = epd_calendar_metrics();
+    int ns = cm->ns;
+    int margin = cm->margin;
+    int sq = cm->sq;
     static const int mdays[] = {31,28,31,30,31,30,31,31,30,31,30,31};
     int dim = mdays[month - 1];
     if (month == 2 && (year % 400 == 0 || (year % 4 == 0 && year % 100)))
@@ -717,8 +716,7 @@ static void apply_month_decor(uint8_t *bw, uint8_t *red,
     int fw = day_of_week(year, month, 1);
     int nrows = (fw + dim + 6) / 7;
     int colw = (epd_width() - margin * 2) / 7;
-    int rowh = (epd_height() - wh_y - wh_h - 4) / nrows;
-    int sq = large ? 52 : 30;
+    int rowh = (epd_height() - cm->grid_y - 4) / nrows;
 
     const cJSON *td = cJSON_GetObjectItem(month_obj, "todo_days");
     if (cJSON_IsArray(td)) {
@@ -729,7 +727,7 @@ static void apply_month_decor(uint8_t *bw, uint8_t *red,
             if (day < 1 || day > dim) continue;
             int col = (fw + day - 1) % 7, row = (fw + day - 1) / 7;
             int cx = margin + col * colw + colw / 2;
-            int cy = wh_y + wh_h + row * rowh + rowh / 2;
+            int cy = cm->grid_y + row * rowh + rowh / 2;
             frame_rect(cx - sq / 2 - 3, cy - sq / 2 - 5,
                        cx + sq / 2 + 3, cy + sq / 2 + 5, CLR_RED, 2);
         }
@@ -742,7 +740,7 @@ static void apply_month_decor(uint8_t *bw, uint8_t *red,
         u8g2_font_t font;
         memset(&font, 0, sizeof(font));
         font.draw_hv_line = u8g2_draw_hv_line;
-        u8g2_SetFont(&font, u8g2_font_helvB18_tn);
+        u8g2_SetFont(&font, cm->day_font);
         u8g2_SetBackgroundColor(&font, U_WHITE);
         u8g2_SetFontMode(&font, 0);
 
@@ -760,14 +758,14 @@ static void apply_month_decor(uint8_t *bw, uint8_t *red,
                     continue;   /* 今天黑底白字优先 */
                 int row = (fw + day - 1) / 7;
                 int cx = margin + col * colw + colw / 2;
-                int cy = wh_y + wh_h + row * rowh + rowh / 2;
+                int cy = cm->grid_y + row * rowh + rowh / 2;
                 fill_rect(cx - sq / 2, cy - sq / 2,
                           cx + sq / 2, cy + sq / 2, CLR_WHITE);
                 char nb[8];
                 snprintf(nb, sizeof(nb), "%u", (unsigned)(uint8_t)day);
                 u8g2_SetForegroundColor(&font, U_RED);
                 int nw = text_w(&font, nb, ns);
-                draw_text(&font, cx - nw / 2, cy + 6 * ns, nb, ns);
+                draw_text(&font, cx - nw / 2, cy + cm->day_dy, nb, ns);
             }
         }
         const cJSON *wd = cJSON_GetObjectItem(month_obj, "workdays");
@@ -782,14 +780,14 @@ static void apply_month_decor(uint8_t *bw, uint8_t *red,
                 if (today_mday > 0 && day == today_mday) continue;
                 int row = (fw + day - 1) / 7;
                 int cx = margin + col * colw + colw / 2;
-                int cy = wh_y + wh_h + row * rowh + rowh / 2;
+                int cy = cm->grid_y + row * rowh + rowh / 2;
                 fill_rect(cx - sq / 2, cy - sq / 2,
                           cx + sq / 2, cy + sq / 2, CLR_WHITE);
                 char nb[8];
                 snprintf(nb, sizeof(nb), "%u", (unsigned)(uint8_t)day);
                 u8g2_SetForegroundColor(&font, U_BLACK);
                 int nw = text_w(&font, nb, ns);
-                draw_text(&font, cx - nw / 2, cy + 6 * ns, nb, ns);
+                draw_text(&font, cx - nw / 2, cy + cm->day_dy, nb, ns);
             }
         }
     }

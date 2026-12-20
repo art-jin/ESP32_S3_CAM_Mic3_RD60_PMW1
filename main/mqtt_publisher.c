@@ -181,8 +181,10 @@ static void online_pub_task(void *arg)
 static char s_client_id[24];
 static bool s_started;
 
-/* 97：SNTP 同步回调——夜间窗门控前提（未同步=非夜间，L-3） */
-static void on_sntp_sync(struct timeval *tv)
+/* 97：SNTP 同步回调——夜间窗门控前提（未同步=非夜间，L-3）。2026-12-20 起
+ * 由 app 侧(main.c)起 SNTP 并挂此回调：原先在本模块 on_ip_got 里起，身份
+ * 门卫拒连的板子(doctor 首烧实录)连 SNTP 一起不启动，日历时钟停在 1970。 */
+void mqtt_publisher_on_sntp_sync(struct timeval *tv)
 {
     (void)tv;
     extern void radar_turn_set_time_synced(void);
@@ -408,13 +410,6 @@ static void on_ip_got(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)arg; (void)base; (void)id; (void)data;
     if (s_started) return;
     s_started = true;
-
-    /* SNTP for epoch timestamps in the event payload (unsynced ⇒ sec=0). */
-    esp_sntp_config_t sntp_cfg =
-        ESP_NETIF_SNTP_DEFAULT_CONFIG("ntp.aliyun.com");
-    /* 97：同步回调置 time_synced（夜间窗门控前提；未同步=非夜间 L-3） */
-    sntp_cfg.sync_cb = on_sntp_sync;
-    esp_netif_sntp_init(&sntp_cfg);   /* .start=true: service starts now */
 
     esp_mqtt_client_start(s_client);
     ESP_LOGI(TAG, "start: %s user=%s prefix=%s heap free=%u",

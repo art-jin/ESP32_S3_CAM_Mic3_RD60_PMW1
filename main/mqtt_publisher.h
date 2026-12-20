@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/time.h>
 
 /* v1 event types (§5.3 — only add, never rename; consumers must ignore
  * unknown types). String forms live in mqtt_publisher.c. */
@@ -32,9 +33,13 @@ typedef enum {
     MQTT_EVT_IN_BED_STILL,
 } mqtt_event_type_t;
 
-/* One-time setup: queue + publisher task + IP-event hook. Connects and
- * starts SNTP once WiFi has an IP. Call from app_main after wifi_init(). */
+/* One-time setup: queue + publisher task + IP-event hook. Connects once
+ * WiFi has an IP. Call from app_main after wifi_init(). SNTP 由 app 侧
+ * 启动(2026-12-20 起不再随本模块——门卫拒连的板子也要有正确时钟)。 */
 void mqtt_publisher_init(void);
+
+/* SNTP 同步回调：app 起 SNTP 时挂上，97 夜间窗门控依赖此置位。 */
+void mqtt_publisher_on_sntp_sync(struct timeval *tv);
 
 /* Enqueue an event (timestamped now). Never blocks; returns false when
  * the queue is full (event dropped, counted in mqtt_publisher_dropped). */

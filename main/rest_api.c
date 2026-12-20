@@ -25,6 +25,8 @@
 #include "epd_task.h"
 #include "epd.h"
 #include "epd_pages.h"
+#include "epd_calendar.h"
+#include <time.h>
 
 static const char *TAG = "rest";
 static httpd_handle_t s_server = NULL;
@@ -279,6 +281,12 @@ static esp_err_t handler_status(httpd_req_t *req)
     default:                 rt_state = "none";     break;
     }
 
+    /* 12-20: 时间字段——NTP 是否同步此前只能靠日历日期猜(编译日期回落会
+     * 混淆)，这里直接暴露墙钟与 epoch；time_synced 与月历同一判据。 */
+    time_t now = time(NULL);
+    struct tm tm_now;
+    localtime_r(&now, &tm_now);
+
     char body[900];
     snprintf(body, sizeof(body),
         "{\"ok\":true,"
@@ -304,7 +312,10 @@ static esp_err_t handler_status(httpd_req_t *req)
         "\"ip\":\"%s\","
         "\"host\":\"%s\","
         "\"rst\":%d,"
-        "\"rst_reason\":\"%s\""
+        "\"rst_reason\":\"%s\","
+        "\"time\":\"%04d-%02d-%02d %02d:%02d:%02d\","
+        "\"epoch\":%lld,"
+        "\"time_synced\":%s"
         "}",
         st.mode == MODE_COMMAND ? "command" : "track",
         subnames[mode_manager_get_submode()],
@@ -341,7 +352,11 @@ static esp_err_t handler_status(httpd_req_t *req)
         st.ip[0] ? st.ip : "",
         st.hostname[0] ? st.hostname : "",
         (int)esp_reset_reason(),
-        rst_reason_name(esp_reset_reason()));
+        rst_reason_name(esp_reset_reason()),
+        tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+        tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec,
+        (long long)now,
+        epd_calendar_time_ready() ? "true" : "false");
 
     return send_json_ok(req, body);
 }

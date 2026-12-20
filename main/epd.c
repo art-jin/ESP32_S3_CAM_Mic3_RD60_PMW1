@@ -545,21 +545,26 @@ static bool panel_reinit_75(void)
     send_data(0xC0); send_data(0x40);
     send_cmd(0x01);                    /* driver output: MUX 527, G0→G527 */
     send_data(h1 & 0xFF); send_data(h1 >> 8); send_data(0x00);
-    send_cmd(0x11); send_data(0x01);   /* data entry: X inc, Y dec */
+    /* Orientation (2026-12-20 bench): the GoodDisplay demo pairs 0x11←0x01 with a
+     * 527→0 window because its image arrays are bottom-row-first. Our framebuffer
+     * is top-row-first, so with that pairing the page lands flipped (上下颠倒).
+     * GxEPD2's entry_mode table on this very panel: 0x03 normal / 0x00 rotated
+     * 180 / 0x01,0x02 flipped — use 0x03 + a 0→527 window + cursor (0,0). */
+    send_cmd(0x11); send_data(0x03);   /* data entry: X inc, Y inc */
     send_cmd(0x44);                    /* x window 0..879 */
     send_data(0x00); send_data(0x00);
     send_data(w1 & 0xFF); send_data(w1 >> 8);
-    send_cmd(0x45);                    /* y window 527→0 (first row = top) */
-    send_data(h1 & 0xFF); send_data(h1 >> 8);
+    send_cmd(0x45);                    /* y window 0..527 (first row = top) */
     send_data(0x00); send_data(0x00);
+    send_data(h1 & 0xFF); send_data(h1 >> 8);
     send_cmd(0x3C); send_data(0x01);   /* border: LUT1 white */
     send_cmd(0x18); send_data(0x80);
     send_cmd(0x22); send_data(0xB1);   /* load temp + waveform from OTP */
     send_cmd(0x20);
     vTaskDelay(pdMS_TO_TICKS(10));     /* let BUSY assert before the idle poll */
     if (!wait_idle_75(15000)) return false;
-    send_cmd(0x4E); send_data(0x00); send_data(0x00);
-    send_cmd(0x4F); send_data(h1 & 0xFF); send_data(h1 >> 8);
+    send_cmd(0x4E); send_data(0x00); send_data(0x00);   /* cursor (0,0) */
+    send_cmd(0x4F); send_data(0x00); send_data(0x00);
     return true;
 }
 

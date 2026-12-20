@@ -151,6 +151,25 @@ static int days_in_month(int y, int m)
 
 /* ---- Calendar rendering (ArtInk58 layout) ---- */
 
+/* 版式档常量（2026-12-20，7.5" 首亮后按用户裁决重排）。SMALL/LARGE 与原
+ * `epd_height()>=400` 分支逐项相同（anan 5.83 不变）。XL = 880×528，
+ * 0.1855 mm/px：单行表头，年月数字 helvB18×2、中文全部 wqy16(≈2.8mm，原
+ * 9px 农历≈1.5mm 老人不可读)；周标题 wqy16×2；日期数字用原生 logisoso54
+ * (54px≈10mm，不放大——helvB18 ×3 的 1-bit 台阶用户实录"锯齿")；今日块 68
+ * ——6 行月格高 72 刚好容下。 */
+static const epd_cal_metrics_t k_m_small = { 6, 28, 32, 22, 54, 1, 30, u8g2_font_helvB18_tn,  6 };
+static const epd_cal_metrics_t k_m_large = { 6, 38, 44, 30, 74, 2, 52, u8g2_font_helvB18_tn, 12 };
+static const epd_cal_metrics_t k_m_xl    = { 6, 41, 52, 40, 96, 1, 68, u8g2_font_logisoso54_tn, 27 };
+
+const epd_cal_metrics_t *epd_calendar_metrics(void)
+{
+    switch (epd_tier()) {
+        case EPD_TIER_XL:    return &k_m_xl;
+        case EPD_TIER_LARGE: return &k_m_large;
+        default:             return &k_m_small;
+    }
+}
+
 static void draw_date_header(u8g2_font_t *font, int year, int month,
                               int y, const struct Lunar_Date *lunar_today)
 {
@@ -160,6 +179,35 @@ static void draw_date_header(u8g2_font_t *font, int year, int month,
     u8g2_SetBackgroundColor(font, U_WHITE);
     u8g2_SetFontMode(font, 1);
     u8g2_SetForegroundColor(font, U_BLACK);
+
+    if (epd_tier() == EPD_TIER_XL) {
+        /* 单行：2026年12月  冬月廿一  丙午年[马]。中文全部 wqy16 ×2(32px，2px
+         * 笔画)：1x 的 1px 笔画在三色屏上发虚(用户 12-20 实录"不清晰")，周标题
+         * ×2 清晰可证。总宽≈680px，880 放得下。 */
+        snprintf(buf, sizeof(buf), "%d", year);
+        u8g2_SetFont(font, u8g2_font_helvB18_tn);
+        x = draw_utf8_scaled(font, x, y, buf, 2);
+        u8g2_SetFont(font, u8g2_font_wqy16_t_gb2312a);
+        x = draw_utf8_scaled(font, x + 6, y, "年", 2);
+        snprintf(buf, sizeof(buf), "%d", month);
+        u8g2_SetFont(font, u8g2_font_helvB18_tn);
+        x = draw_utf8_scaled(font, x + 8, y, buf, 2);
+        u8g2_SetFont(font, u8g2_font_wqy16_t_gb2312a);
+        x = draw_utf8_scaled(font, x + 6, y, "月", 2);
+
+        int tx = x + 48;
+        if (lunar_today->IsLeap) tx = draw_utf8_scaled(font, tx, y, Lunar_MonthLeapString[1], 2);
+        snprintf(buf, sizeof(buf), "%s%s",
+                 Lunar_MonthString[lunar_today->Month],
+                 Lunar_DateString[lunar_today->Date]);
+        tx = draw_utf8_scaled(font, tx, y, buf, 2);
+        snprintf(buf, sizeof(buf), "%s%s年[%s]",
+                 Lunar_StemStrig[LUNAR_GetStem(lunar_today)],
+                 Lunar_BranchStrig[LUNAR_GetBranch(lunar_today)],
+                 Lunar_ZodiacString[LUNAR_GetZodiac(lunar_today)]);
+        draw_utf8_scaled(font, tx + 48, y, buf, 2);
+        return;
+    }
 
     snprintf(buf, sizeof(buf), "%d", year);
     u8g2_SetFont(font, u8g2_font_helvB18_tn);
@@ -191,38 +239,41 @@ static void draw_date_header(u8g2_font_t *font, int year, int month,
 
 static void draw_week_header(u8g2_font_t *font, int x0, int y, int cell_w)
 {
-    bool large = (epd_height() >= 400);
-    int h = large ? 30 : 22;
+    const epd_cal_metrics_t *m = epd_calendar_metrics();
+    int h = m->wh_h;
     int x1 = x0 + 7 * cell_w - 1;
 
     fill_rect(g_bw, g_red, x0, y, x1, y + h - 1, CLR_BLACK);
     fill_rect(g_bw, g_red, x0, y, x0 + cell_w - 1, y + h - 1, CLR_RED);
     fill_rect(g_bw, g_red, x0 + 6 * cell_w, y, x1, y + h - 1, CLR_RED);
 
-    u8g2_SetFont(font, large ? u8g2_font_wqy12_t_lunar : u8g2_font_wqy9_t_lunar);
+    /* XL: wqy16 ×2(32px，用户裁决 12-20：更粗、远可读)；基线按 32px 字身居中 */
+    int ws = (epd_tier() == EPD_TIER_XL) ? 2 : 1;
+    u8g2_SetFont(font, ws == 2 ? u8g2_font_wqy16_t_gb2312a
+                    : (epd_tier() == EPD_TIER_LARGE ? u8g2_font_wqy12_t_lunar
+                                                     : u8g2_font_wqy9_t_lunar));
     u8g2_SetFontMode(font, 0);
 
     for (int d = 0; d < 7; d++) {
         u8g2_SetForegroundColor(font, U_WHITE);
         u8g2_SetBackgroundColor(font, (d == 0 || d == 6) ? U_RED : U_BLACK);
 
-        int cw = get_utf8_width(font, Lunar_DayString[d]);
+        int cw = get_utf8_width(font, Lunar_DayString[d]) * ws;
         int cx = x0 + d * cell_w + (cell_w - cw) / 2;
-        int cy = y + (h + 9) / 2;
-        draw_utf8(font, cx, cy, Lunar_DayString[d]);
+        int cy = y + (ws == 2 ? (h + 20) / 2 : (h + 9) / 2);   /* ×2 字身实测偏下 4px，上移 */
+        if (ws == 2) draw_utf8_scaled(font, cx, cy, Lunar_DayString[d], 2);
+        else         draw_utf8(font, cx, cy, Lunar_DayString[d]);
     }
 }
 
 static void draw_month_days(u8g2_font_t *font, int x0, int y,
                              int today, int fw, int dim, int nrows)
 {
-    bool large = (epd_height() >= 400);
-    /* 5.83 吋(648×480):数字 2x(18px→36px,物理幅面大,老爹远看友好);
-     * sq(今天黑底块)随之 34→52,须与 epd_pages.c apply_month_decor 同步。 */
-    int ns = large ? 2 : 1;
+    const epd_cal_metrics_t *m = epd_calendar_metrics();
+    int ns = m->ns;
     int bw = (epd_width() - x0 * 2) / 7;
     int bh = (epd_height() - y - 4) / nrows;
-    int sq = large ? 52 : 30;
+    int sq = m->sq;
 
     u8g2_SetBackgroundColor(font, U_WHITE);
     u8g2_SetFontMode(font, 0);
@@ -244,17 +295,17 @@ static void draw_month_days(u8g2_font_t *font, int x0, int y,
             /* 用户裁决 10-30:当前日期=黑底白字(原红底);今日有代办时
              * overlay 层在其外围再画红框 */
             fill_rect(g_bw, g_red, cx - sq/2, cy - sq/2 - 2, cx + sq/2, cy + sq/2 + 2, CLR_BLACK);
-            u8g2_SetFont(font, u8g2_font_helvB18_tn);
+            u8g2_SetFont(font, m->day_font);
             u8g2_SetFontMode(font, 1);
             u8g2_SetForegroundColor(font, U_WHITE);
             int nw = get_utf8_width(font, num_buf) * ns;
-            draw_utf8_scaled(font, cx - nw / 2, cy + 6 * ns, num_buf, ns);
+            draw_utf8_scaled(font, cx - nw / 2, cy + m->day_dy, num_buf, ns);
             u8g2_SetFontMode(font, 0);
         } else {
-            u8g2_SetFont(font, u8g2_font_helvB18_tn);
+            u8g2_SetFont(font, m->day_font);
             u8g2_SetForegroundColor(font, weekend ? U_RED : U_BLACK);
             int nw = get_utf8_width(font, num_buf) * ns;
-            draw_utf8_scaled(font, cx - nw / 2, cy + 6 * ns, num_buf, ns);
+            draw_utf8_scaled(font, cx - nw / 2, cy + m->day_dy, num_buf, ns);
         }
     }
 }
@@ -304,18 +355,13 @@ void epd_calendar_render_month(uint8_t *bw, uint8_t *red,
     int lunar_day = (today_day > 0) ? today_day : 1;
     LUNAR_SolarToLunar(&lunar_ref, year, month, lunar_day);
 
-    bool large = (epd_height() >= 400);
-    int margin = 6;
+    const epd_cal_metrics_t *m = epd_calendar_metrics();
+    int margin = m->margin;
     int cell_w = (epd_width() - margin * 2) / 7;
 
-    int header_y = large ? 38 : 28;
-    draw_date_header(&font, year, month, header_y, &lunar_ref);
-
-    int wh_y = large ? 44 : 32;
-    int wh_h = large ? 30 : 22;
-    draw_week_header(&font, margin, wh_y, cell_w);
-
-    draw_month_days(&font, margin, wh_y + wh_h, today_day, fw, dim, nrows);
+    draw_date_header(&font, year, month, m->header_y, &lunar_ref);
+    draw_week_header(&font, margin, m->wh_y, cell_w);
+    draw_month_days(&font, margin, m->grid_y, today_day, fw, dim, nrows);
 }
 
 void epd_calendar_render(uint8_t *bw, uint8_t *red)

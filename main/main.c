@@ -5,6 +5,9 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_event.h"
+#include "esp_netif_sntp.h"
+#include "esp_sntp.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -225,6 +228,21 @@ static void mic_task(void *arg)
     }
 }
 
+/* 拿到 IP 即启动 SNTP（只一次）。回调交给 MQTT 模块置 97 的 time_synced。 */
+static void start_sntp_once(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)id; (void)data;
+    static bool s_sntp_started;
+    if (s_sntp_started) return;
+    s_sntp_started = true;
+    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("ntp.aliyun.com");
+    cfg.sync_cb = mqtt_publisher_on_sntp_sync;
+    esp_netif_sntp_init(&cfg);
+    /* LWIP 默认 1h 重试：开机早于外网就绪(或路由器未放行后再放行)要等一小时，
+     * 缩到 5min——代价是每次同步一个 UDP 包。 */
+    esp_sntp_set_sync_interval(5u * 60u * 1000u);
+}
+
 void app_main(void)
 {
 #if RADAR_PROBE_MODE
@@ -275,6 +293,12 @@ void app_main(void)
     zone_tracker_init();  /* docs/48 Tier 1 presence-zone config (NVS "zcfg") */
     radar_init();
     fusion_init();   /* sound↔radar association metadata (Phase 2) */
+
+    /* SNTP（2026-12-20 从 mqtt_publisher 搬出）：日历/事件时间戳不该依赖
+     * MQTT 是否被门卫放行——doctor 首烧实录：门卫拒连 → SNTP 不启动 →
+     * 时钟停 1970，日历只能吃编译期回落日期。拿到 IP 即启动，只启一次。 */
+    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                        start_sntp_once, NULL, NULL);
 
     /* WiFi — non-blocking, connects in background. REST API starts
      * automatically once IP is obtained. Track mode works without WiFi. */

@@ -20,10 +20,17 @@ typedef enum {
  * 4.2 几何喂 5.83 屏=局部渲染可见可纠） */
 #define EPD_PANEL_COMPILE_DEFAULT EPD_PANEL_P42_V2
 
+typedef enum {
+    EPD_TIER_SMALL = 0,   /* 4.2" 400x300 */
+    EPD_TIER_LARGE = 1,   /* 5.83" 648x480 */
+    EPD_TIER_XL    = 2,   /* 7.5" 880x528 */
+} epd_tier_t;
+
 void          epd_geom_set(epd_panel_t p);   /* app init 注入（幂等） */
 epd_panel_t   epd_panel_current(void);
 bool          epd_panel_is_583(void);
 bool          epd_panel_is_75(void);
+epd_tier_t    epd_tier(void);                /* 版式档：面板表定义，渲染层不再用几何阈值 */
 
 int           epd_width(void);               /* px */
 int           epd_height(void);

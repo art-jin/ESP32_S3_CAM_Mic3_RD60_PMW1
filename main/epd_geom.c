@@ -10,6 +10,7 @@ typedef struct {
     epd_panel_t id;
     int width;
     int height;
+    epd_tier_t tier;
 } panel_row_t;
 
 /* C 的 const 非常量表达式——表与断言共用同一组宏（R26-1 双轨：宏锁
@@ -22,9 +23,9 @@ typedef struct {
 #define P75_H 528
 
 static const panel_row_t k_panels[] = {
-    { EPD_PANEL_P42_V2, P42_W, P42_H },
-    { EPD_PANEL_P583,   P583_W, P583_H },
-    { EPD_PANEL_P75,    P75_W, P75_H },
+    { EPD_PANEL_P42_V2, P42_W, P42_H, EPD_TIER_SMALL },
+    { EPD_PANEL_P583,   P583_W, P583_H, EPD_TIER_LARGE },
+    { EPD_PANEL_P75,    P75_W, P75_H,  EPD_TIER_XL    },
 };
 
 _Static_assert(P42_W % 8 == 0 && P583_W % 8 == 0 && P75_W % 8 == 0,
@@ -78,3 +79,4 @@ int epd_width(void)    { return row()->width; }
 int epd_height(void)   { return row()->height; }
 int epd_buf_size(void) { return row()->width / 8 * row()->height; }
 int epd_buf_max(void)  { return 58080; }
+epd_tier_t epd_tier(void) { return row()->tier; }

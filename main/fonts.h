@@ -33,4 +33,6 @@ extern const uint8_t u8g2_font_wqy16_t_gb2312a[];
 // 以下字库来自 u8g2，用于显示数字
 extern const uint8_t u8g2_font_helvB14_tn[] U8G2_FONT_SECTION("u8g2_font_helvB14_tn");
 extern const uint8_t u8g2_font_helvB18_tn[] U8G2_FONT_SECTION("u8g2_font_helvB18_tn");
+// 7.5" XL 日期数字原生 54px(替代 helvB18 ×3 放大)
+extern const uint8_t u8g2_font_logisoso54_tn[] U8G2_FONT_SECTION("u8g2_font_logisoso54_tn");
 #endif
