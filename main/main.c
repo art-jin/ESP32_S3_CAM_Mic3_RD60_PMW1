@@ -294,15 +294,17 @@ void app_main(void)
     radar_init();
     fusion_init();   /* sound↔radar association metadata (Phase 2) */
 
-    /* SNTP（2026-12-20 从 mqtt_publisher 搬出）：日历/事件时间戳不该依赖
-     * MQTT 是否被门卫放行——doctor 首烧实录：门卫拒连 → SNTP 不启动 →
-     * 时钟停 1970，日历只能吃编译期回落日期。拿到 IP 即启动，只启一次。 */
-    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
-                                        start_sntp_once, NULL, NULL);
-
     /* WiFi — non-blocking, connects in background. REST API starts
      * automatically once IP is obtained. Track mode works without WiFi. */
     wifi_init();
+
+    /* SNTP（2026-12-20 从 mqtt_publisher 搬出）：日历/事件时间戳不该依赖
+     * MQTT 是否被门卫放行——doctor 首烧实录：门卫拒连 → SNTP 不启动 →
+     * 时钟停 1970，日历只能吃编译期回落日期。拿到 IP 即启动，只启一次。
+     * 必须在 wifi_init() 之后：默认事件循环在那里才创建（12-21 实录：放在
+     * 之前注册返回 INVALID_STATE 被忽略，SNTP 从未启动，"今天"停在编译日）。 */
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(
+        IP_EVENT, IP_EVENT_STA_GOT_IP, start_sntp_once, NULL, NULL));
 
     /* docs/48 Tier 1: neck-event MQTT publisher — connects once WiFi has
      * an IP; never blocks radar/servo/REST (internal queue + own task). */
