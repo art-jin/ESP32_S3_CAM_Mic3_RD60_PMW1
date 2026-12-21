@@ -171,20 +171,23 @@ static void draw_icon_cloud(int cx, int cy, int w, int color)
                       cy + r * 0.7 * __builtin_sin(a * 3.14159 / 180) + 1, color);
 }
 
-static void draw_weather_icon(const char *cond, int cx, int cy)
+/* k = 尺寸百分比(100 = 648×480 原尺寸; XL 7.5" 用 170)。 */
+static void draw_weather_icon(const char *cond, int cx, int cy, int k)
 {
     if (strstr(cond, "雨")) {
-        draw_icon_cloud(cx, cy - 18, 72, CLR_BLACK);
+        draw_icon_cloud(cx, cy - 18 * k / 100, 72 * k / 100, CLR_BLACK);
         for (int i = -1; i <= 1; i++)
-            fill_rect(cx + i * 16, cy + 2, cx + i * 16 + 5, cy + 18, CLR_RED);
+            fill_rect(cx + i * 16 * k / 100, cy + 2 * k / 100,
+                      cx + i * 16 * k / 100 + 5 * k / 100, cy + 18 * k / 100, CLR_RED);
     } else if (strstr(cond, "雪")) {
-        draw_icon_cloud(cx, cy - 18, 72, CLR_BLACK);
+        draw_icon_cloud(cx, cy - 18 * k / 100, 72 * k / 100, CLR_BLACK);
         for (int i = -1; i <= 1; i++)
-            fill_rect(cx + i * 16, cy + 6, cx + i * 16 + 4, cy + 10, CLR_RED);
+            fill_rect(cx + i * 16 * k / 100, cy + 6 * k / 100,
+                      cx + i * 16 * k / 100 + 4 * k / 100, cy + 10 * k / 100, CLR_RED);
     } else if (strstr(cond, "云") || strstr(cond, "阴")) {
-        draw_icon_cloud(cx, cy - 8, 80, CLR_BLACK);
+        draw_icon_cloud(cx, cy - 8 * k / 100, 80 * k / 100, CLR_BLACK);
     } else {   /* 晴(默认) */
-        draw_icon_sun(cx, cy, 26, CLR_RED);
+        draw_icon_sun(cx, cy, 26 * k / 100, CLR_RED);
     }
 }
 
@@ -231,11 +234,16 @@ static void draw_lines_page(uint8_t *bw, uint8_t *red,
     draw_title_bar(&font, title);
 
     /* 5.83(epd_height()≥400): 消息块垂直居中(微偏上)而非顶部堆叠,
-     * 且全部行 2x 字号——400×300 时顶部起排 1x 即可。 */
+     * 且全部行 2x 字号——400×300 时顶部起排 1x 即可。
+     * XL(7.5"): hero ×3(48px)/其余 ×2(32px), 行距 72/56, 左边距 32, 同样居中。 */
     bool large = (epd_tier() >= EPD_TIER_LARGE);
+    const bool xl = (epd_tier() == EPD_TIER_XL);
+    const int hero_h = xl ? 72 : 56, line_h = xl ? 56 : 56;
     int body_h = 0;
     for (int i = 0; i < n_lines; i++)
-        body_h += large ? 56 : (i == hero_index ? 56 : LINE_H);
+        body_h += large ? (i == hero_index ? hero_h : line_h)
+                        : (i == hero_index ? 56 : LINE_H);
+    int x = xl ? 32 : 24;
     int y = TITLE_H + 8;
     if (large) {
         int center_gap = (epd_height() - TITLE_H - body_h) / 2;
@@ -246,12 +254,11 @@ static void draw_lines_page(uint8_t *bw, uint8_t *red,
         strncpy(buf, lines[i], sizeof(buf) - 1);
         buf[sizeof(buf) - 1] = '\0';
         if (i == hero_index) {
-            draw_body(&font, large ? 24 : 14, y + 8, buf, 2, 1);
-            y += 56;
+            draw_body(&font, x, y + 8, buf, xl ? 3 : 2, 1);
+            y += hero_h;
         } else {
-            draw_body(&font, large ? 24 : 14, y, buf,
-                      large ? 2 : BODY_SCALE, 0);
-            y += large ? 56 : LINE_H;
+            draw_body(&font, x, y, buf, large ? 2 : BODY_SCALE, 0);
+            y += large ? line_h : LINE_H;
         }
     }
 }
@@ -321,11 +328,16 @@ static void render_lines_from_json(uint8_t *bw, uint8_t *red,
         draw_title_bar(&font, title);
 
         bool large = (epd_tier() >= EPD_TIER_LARGE);
+        /* XL(7.5" 880×528, 用户 12-21): 图标 170%、主行 ×3(48px)、分隔线下移、
+         * 明细 ×2 以 56px 行距铺满——648 版式在此只剩左上角一小块。 */
+        const bool xl = (epd_tier() == EPD_TIER_XL);
         int content_h = epd_height() - TITLE_H;
 
         draw_weather_icon(rows[0], epd_width() / 2,
-                          large ? TITLE_H + content_h * 0.20
-                                : TITLE_H + 52);
+                          xl ? TITLE_H + 96
+                             : (large ? TITLE_H + content_h * 0.20
+                                      : TITLE_H + 52),
+                          xl ? 170 : 100);
 
         char cond[40];
         strncpy(cond, rows[0], sizeof(cond) - 1);
@@ -335,28 +347,30 @@ static void render_lines_from_json(uint8_t *bw, uint8_t *red,
         while (*p && cnt < 12) { p += (*p & 0x80) ? 3 : 1; cnt++; }
         *p = 0;
 
-        int hero_scale = 2;
+        int hero_scale = xl ? 3 : 2;
         int hw = text_w(&font, cond, hero_scale);
-        if (hw > epd_width() - 24) hero_scale = 1;
+        if (hw > epd_width() - 24) hero_scale = xl ? 2 : 1;
         hw = text_w(&font, cond, hero_scale);
-        int hero_y = large ? TITLE_H + content_h * 0.42
-                           : TITLE_H + 148;
+        int hero_y = xl ? TITLE_H + 212
+                        : (large ? TITLE_H + content_h * 0.42
+                                 : TITLE_H + 148);
         draw_body(&font, (epd_width() - hw) / 2, hero_y, cond,
                   hero_scale, 1);
 
-        int div_y = large ? hero_y + 28 : TITLE_H + 162;
+        int div_y = xl ? hero_y + 36 : (large ? hero_y + 28 : TITLE_H + 162);
         fill_rect(10, div_y, epd_width() - 10, div_y + 1, CLR_BLACK);
 
         /* 明细行:大屏拉伸行距铺满剩余空间(分隔线下留 2 字空隙防划过首行) */
         int detail_n = n - 1;
         if (detail_n < 1) detail_n = 1;
-        int avail_h = epd_height() - 10 - (div_y + 36);
+        int gap = xl ? 40 : 36;
+        int avail_h = epd_height() - 10 - (div_y + gap);
         int lh = large ? avail_h / detail_n : LINE_H;
-        if (lh > 60) lh = 60;
-        if (lh < LINE_H) lh = LINE_H;
-        int y = div_y + 36;
+        if (lh > (xl ? 64 : 60)) lh = xl ? 64 : 60;
+        if (lh < (xl ? 44 : LINE_H)) lh = xl ? 44 : LINE_H;
+        int y = div_y + gap;
         for (int i = 1; i < n && y < epd_height() - 10; i++) {
-            draw_body(&font, large ? 24 : 14, y, rows[i],
+            draw_body(&font, xl ? 32 : (large ? 24 : 14), y, rows[i],
                       large ? 2 : BODY_SCALE, 0);
             y += lh;
         }
@@ -514,11 +528,14 @@ static void draw_card(u8g2_font_t *font, int x0, int y0, int w, int h,
                       ybase + i * (large ? 34 : 15), vlines[i], 1);
         }
     }
-    u8g2_SetFont(font, large ? u8g2_font_wqy16_t_gb2312a
-                             : u8g2_font_wqy12_t_gb2312a);
+    /* XL: 卡片底注用 Hiragino W6 22px(1x wqy16 在 7.5" 上发虚, 用户 12-21) */
+    u8g2_SetFont(font, (epd_tier() == EPD_TIER_XL) ? u8g2_font_hiragino22b_t_gb2312a
+                             : (large ? u8g2_font_wqy16_t_gb2312a
+                                      : u8g2_font_wqy12_t_gb2312a));
+    u8g2_SetFontMode(font, 1);
     u8g2_SetForegroundColor(font, U_BLACK);
     draw_text(font, x0 + (w - text_w(font, c->sub, 1)) / 2,
-              y0 + h - (large ? 14 : 10), c->sub, 1);
+              y0 + h - (epd_tier() == EPD_TIER_XL ? 8 : (large ? 14 : 10)), c->sub, 1);
 }
 
 static void render_status(uint8_t *bw, uint8_t *red)
@@ -691,14 +708,18 @@ static void render_medgrid(uint8_t *bw, uint8_t *red, const char *payload)
     int lx = 10;
     static const char *legend[] = {"已服", "漏服", "待服"};
     int lcolor[] = {CLR_BLACK, CLR_RED, CLR_WHITE};
-    u8g2_SetFont(&font, u8g2_font_wqy16_t_gb2312a);
+    /* XL: 图例字改 Hiragino W6 22px, 色块 18px */
+    const bool xl = (epd_tier() == EPD_TIER_XL);
+    const int lbox = xl ? 18 : 13, lbase = xl ? 18 : 13, lgap = xl ? 30 : 22;
+    u8g2_SetFont(&font, xl ? u8g2_font_hiragino22b_t_gb2312a
+                           : u8g2_font_wqy16_t_gb2312a);
     for (int i = 0; i < 3; i++) {
-        if (lcolor[i] == CLR_WHITE) frame_rect(lx, ly, lx + 13, ly + 13, CLR_BLACK, 2);
-        else fill_rect(lx, ly, lx + 13, ly + 13, lcolor[i]);
+        if (lcolor[i] == CLR_WHITE) frame_rect(lx, ly, lx + lbox, ly + lbox, CLR_BLACK, 2);
+        else fill_rect(lx, ly, lx + lbox, ly + lbox, lcolor[i]);
         u8g2_SetFontMode(&font, 1);
         u8g2_SetForegroundColor(&font, U_BLACK);
-        draw_text(&font, lx + 18, ly + 13, legend[i], 1);
-        lx += 18 + text_w(&font, legend[i], 1) + 22;
+        draw_text(&font, lx + lbox + 5, ly + lbase, legend[i], 1);
+        lx += lbox + 5 + text_w(&font, legend[i], 1) + lgap;
     }
     if (root) cJSON_Delete(root);
 }
@@ -1018,6 +1039,7 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
         /* 天气描述 */
         u8g2_SetForegroundColor(&font, U_BLACK);
         u8g2_SetFont(&font, body_font);
+u8g2_SetFontMode(&font, 1);  /* SetFont 换字体会清透明模式(白字黑底会变实块) */
         draw_text_r(&font, right_x + 70, ry + lbase, desc, bn, bd);
 
         if (cJSON_IsNumber(hu)) {
@@ -1028,6 +1050,7 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     } else {
         u8g2_SetForegroundColor(&font, U_BLACK);
         u8g2_SetFont(&font, body_font);
+u8g2_SetFontMode(&font, 1);  /* SetFont 换字体会清透明模式(白字黑底会变实块) */
         draw_text_r(&font, right_x + 4, ry + (xl ? lbase : 8), "天气待开通", bn, bd);
     }
     ry += 56;
@@ -1046,6 +1069,7 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     ry += 42;
 
     u8g2_SetFont(&font, body_font);
+u8g2_SetFontMode(&font, 1);  /* SetFont 换字体会清透明模式(白字黑底会变实块) */
     cJSON *todos = cJSON_GetObjectItem(dash, "todos");
     int line_count = 0;
     /* XL：24px 行距 36 下 8 行刚好到底（9 行溢出 ~14px）→ 总 8、今日 ≤5，
@@ -1092,6 +1116,7 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
         u8g2_SetForegroundColor(&font, U_BLACK);
         ry += 42;
         u8g2_SetFont(&font, body_font);
+u8g2_SetFontMode(&font, 1);  /* SetFont 换字体会清透明模式(白字黑底会变实块) */
         cJSON *it;
         cJSON_ArrayForEach(it, upc) {
             if (line_count >= max_lines) break;
@@ -1217,17 +1242,21 @@ static void render_todo_table(uint8_t *bw, uint8_t *red, const char *payload)
     draw_title_bar(&font, title);
 
     /* 5.83 用户裁决(11-18): 保持 1x 字号——大屏价值=多行(12 满编 vs 4.2 的
-     * 7-8 行)+事项列吃满余宽,不做字号放大。列宽 648 专属(c1=100/c2=190)。 */
-    const int top = TITLE_H + 4, hdr_h = 26;
-    const int c1 = (epd_width() >= 600) ? 100 : 64;
-    const int c2 = (epd_width() >= 600) ? 190 : 122;
+     * 7-8 行)+事项列吃满余宽,不做字号放大。列宽 648 专属(c1=100/c2=190)。
+     * XL(7.5" 880×528, 用户 12-21): 正文 Hiragino W6 22px、行距 36、表头 36、
+     * 列宽 c1=140/c2=280——1x 在此只剩页面上半块。 */
+    const bool xl = (epd_tier() == EPD_TIER_XL);
+    const int top = TITLE_H + 4, hdr_h = xl ? 36 : 26;
+    const int c1 = xl ? 140 : (epd_width() >= 600 ? 100 : 64);
+    const int c2 = xl ? 280 : (epd_width() >= 600 ? 190 : 122);
+    const int row_min = xl ? 36 : 26;
     const int x_end = epd_width() - 1;
     int avail = epd_height() - 3 - (top + hdr_h);
-    int max_rows = avail / 26;
+    int max_rows = avail / row_min;
     if (max_rows > 12) max_rows = 12;
     if (n > max_rows) n = max_rows;
     int row_h = avail / n;
-    if (row_h > 44) row_h = 44;
+    if (row_h > (xl ? 72 : 44)) row_h = xl ? 72 : 44;
     const int bot = top + hdr_h + n * row_h - 1;
 
     /* 表头黑底反白 + 列线 + 行线 */
@@ -1239,13 +1268,16 @@ static void render_todo_table(uint8_t *bw, uint8_t *red, const char *payload)
         fill_rect(2, top + hdr_h + i * row_h - 1, x_end - 1,
                   top + hdr_h + i * row_h - 1, CLR_BLACK);
 
+    if (xl) u8g2_SetFont(&font, u8g2_font_hiragino22b_t_gb2312a);
+u8g2_SetFontMode(&font, 1);  /* SetFont 换字体会清透明模式(白字黑底会变实块) */
+    const int tbase = xl ? 27 : 19;   /* 文字基线相对行顶 */
     u8g2_SetForegroundColor(&font, U_WHITE);
-    draw_text(&font, 10, top + 19, "日期", 1);
-    draw_text(&font, c1 + 8, top + 19, "时间", 1);
-    draw_text(&font, c2 + 8, top + 19, "事项", 1);
+    draw_text(&font, 10, top + tbase, "日期", 1);
+    draw_text(&font, c1 + 8, top + tbase, "时间", 1);
+    draw_text(&font, c2 + 8, top + tbase, "事项", 1);
 
     for (int i = 0; i < n; i++) {
-        int ry = top + hdr_h + i * row_h + row_h / 2 + 8;
+        int ry = top + hdr_h + i * row_h + (row_h + (xl ? 22 : 16)) / 2;
         /* 用户裁决 10-30: 今天的代办整行红(日期+时间+事项),未来行黑 */
         u8g2_SetForegroundColor(&font, rows[i].today ? U_RED : U_BLACK);
         draw_text(&font, 8, ry, rows[i].date, 1);
