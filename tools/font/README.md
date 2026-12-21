@@ -37,5 +37,5 @@ cd /tmp/bdfconv && ./bdfconv hiragino22b.bdf -b 0 -f 1 -M gb2312a.map \
 | 5 | Hiragino Sans GB W3 22 原生 | 干净，但仍"不清晰" |
 | **6** | **Hiragino Sans GB W6 22 原生** | **定稿**：2px 实笔画、22px 不粘连 |
 
-对比图：`../Hermes_ESP32_MQTT/outputs/font-candidates-dash-22px.png`、`font-candidates-bold.png`。
+对比图（本地产物，Hermes 仓 outputs/ 为 gitignored）：`../Hermes_ESP32_MQTT/outputs/font-candidates-dash-22px.png`、`font-candidates-bold.png`。
 u8g2 解码按 BBX 偏移放置，ascent 由 BDF 决定（W6 22px 为 20）——行基线偏移据此设。
