@@ -39,7 +39,7 @@
 static uint8_t *g_bw, *g_red;
 /* 放大绘制:v3 修正 — 缩放只作用于字形像素,原点 (g_ox,g_oy) 不缩放。
  * (旧实现把坐标一起乘,2x 文字实际画到 y*2 处出界=全裁空) */
-static int g_scale = 1;
+static int g_snum = 1, g_sden = 1;   /* 有理数缩放 num/den（整数倍=原行为） */
 static int g_ox = 0, g_oy = 0;
 
 /* ---- 像素/文本原语 ---- */
@@ -76,14 +76,22 @@ static void u8g2_draw_hv_line(u8g2_font_t *u, int16_t x, int16_t y,
 {
     int c = (color == U_RED) ? CLR_RED
           : (color == U_WHITE) ? CLR_WHITE : CLR_BLACK;
-    for (int i = 0; i < len; i++)
-        for (int dy = 0; dy < g_scale; dy++)
-            for (int dx = 0; dx < g_scale; dx++) {
-                /* 字形空间 (x+i,y) → 画布 (g_ox+(x+i)*s, g_oy+y*s)+块内偏移 */
-                int px = g_ox + (int)(dir == 0 ? x + i : x) * g_scale + dx;
-                int py = g_oy + (int)(dir == 0 ? y : y + i) * g_scale + dy;
+    /* 有理数缩放(num/den)：字形像素 (fx,fy) 映射到画布块
+     *   [ox + fx*num/den, ox + (fx+1)*num/den) × [oy + fy*num/den, oy + (fy+1)*num/den)
+     * 整数倍时与原 scale×scale 块逐像素一致。3/2 用于 wqy16→24px（u8g2 的 wqy
+     * 最大 16px、本机无 bdfconv 工具链；用户 12-21 要 24px：1.5 倍下笔画 1/2px
+     * 交替略不匀，屏上可接受与否由用户判）。 */
+    for (int i = 0; i < len; i++) {
+        int fx = (dir == 0) ? x + i : x;
+        int fy = (dir == 0) ? y : y + i;
+        int x0 = g_ox + fx * g_snum / g_sden;
+        int x1 = g_ox + (fx + 1) * g_snum / g_sden;
+        int y0 = g_oy + fy * g_snum / g_sden;
+        int y1 = g_oy + (fy + 1) * g_snum / g_sden;
+        for (int py = y0; py < y1; py++)
+            for (int px = x0; px < x1; px++)
                 set_pixel(px, py, c);
-            }
+    }
 }
 
 static uint16_t utf8_next(const char **s)
@@ -100,29 +108,39 @@ static uint16_t utf8_next(const char **s)
     return cp;
 }
 
-/* 放大绘制:font 的每个逻辑像素画 scale×scale 块(g_scale 全局)。 */
-static int16_t draw_text(u8g2_font_t *font, int16_t x, int16_t y,
-                         const char *s, int scale)
+/* 放大绘制:font 的每个逻辑像素画 num/den 块(g_snum/g_sden 全局)。 */
+static int16_t draw_text_r(u8g2_font_t *font, int16_t x, int16_t y,
+                           const char *s, int num, int den)
 {
-    g_ox = x; g_oy = y; g_scale = scale;
+    g_ox = x; g_oy = y; g_snum = num; g_sden = den;
     int16_t fx = 0, fy = 0;   /* 字形空间局部坐标(相对原点) */
     while (*s) {
         uint16_t cp = utf8_next(&s);
         fx += u8g2_DrawGlyph(font, fx, fy, cp);
     }
-    g_scale = 1;
-    return x + fx * scale;
+    g_snum = g_sden = 1;
+    return x + fx * num / den;
 }
 
-static int text_w(u8g2_font_t *font, const char *s, int scale)
+static int16_t draw_text(u8g2_font_t *font, int16_t x, int16_t y,
+                         const char *s, int scale)
 {
-    g_scale = 1;
+    return draw_text_r(font, x, y, s, scale, 1);
+}
+
+static int text_w_r(u8g2_font_t *font, const char *s, int num, int den)
+{
     int16_t w = 0;
     while (*s) {
         uint16_t cp = utf8_next(&s);
         w += u8g2_GetGlyphWidth(font, cp);
     }
-    return w * scale;
+    return w * num / den;
+}
+
+static int text_w(u8g2_font_t *font, const char *s, int scale)
+{
+    return text_w_r(font, s, scale, 1);
 }
 
 /* ---- 天气图标(原语绘制,关键词选择) ---- */
@@ -172,8 +190,10 @@ static void draw_weather_icon(const char *cond, int cx, int cy)
 
 /* ---- 文本页骨架 ---- */
 
-#define TITLE_H      38   /* 用户裁决:窄栏 */
-#define TITLE_SCALE  1    /* 反白 16px 标题(黑底白字已够醒目) */
+/* 标题栏按版式档：XL(7.5") 黑底白字 1x 16px 用户实录"太小看不清"(12-21)，
+ * 加高到 52 并 ×2(32px)；SMALL/LARGE 维持用户 10 月裁决的窄栏 38/1x。 */
+#define TITLE_H      (epd_tier() == EPD_TIER_XL ? 52 : 38)
+#define TITLE_SCALE  (epd_tier() == EPD_TIER_XL ? 2 : 1)
 #define BODY_SCALE   1
 #define LINE_H       34
 
@@ -824,6 +844,8 @@ static void render_calendar_overlay(uint8_t *bw, uint8_t *red,
  *   med:{days:[{date,slots:[..]}], today_idx}}} */
 
 static void utf8_trunc_to_width(u8g2_font_t *font, char *s, int max_w);
+static void utf8_trunc_to_width_r(u8g2_font_t *font, char *s, int max_w,
+                                   int num, int den);
 
 static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
 {
@@ -842,7 +864,12 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     if (!cJSON_IsObject(dash)) dash = root;
 
     /* ---- 布局 ---- */
-    const int cal_w = 430;
+    /* XL(7.5" 880×528, 用户 12-21 逐项裁决): 左栏 540(7 列×76px 容 42px 原生
+     * 数字)、右栏 330；月标题/农历 ×2(1x 16px 三色屏发虚)；周标题改黑底红两端
+     * 白字 ×2(无底色细字不清)；日数字原生 logisoso42(比 wqy16×2 的 32px 稍大、
+     * 无锯齿)。SMALL/LARGE 维持 648×480 原版式。 */
+    const bool xl = (epd_tier() == EPD_TIER_XL);
+    const int cal_w = xl ? 540 : 430;
     const int right_x = cal_w + 6;
     const int right_w = epd_width() - right_x - 4;
 
@@ -858,11 +885,13 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     int today_mday = tm_now.tm_mday;
 
     /* 月标题 + 完整农历(月+日) */
+    const int ts = xl ? 2 : 1;
+    const int mtitle_y = TITLE_H + (xl ? 38 : 16);
     u8g2_SetFont(&font, u8g2_font_wqy16_t_gb2312a);
     u8g2_SetForegroundColor(&font, U_BLACK);
     char mtitle[32];
     snprintf(mtitle, sizeof(mtitle), "%d年%d月", year, month);
-    draw_text(&font, 8, TITLE_H + 16, mtitle, 1);
+    draw_text(&font, 8, mtitle_y, mtitle, ts);
 
     struct Lunar_Date ld;
     LUNAR_SolarToLunar(&ld, year, month, today_mday);
@@ -870,24 +899,37 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     snprintf(lunar_full, sizeof(lunar_full), "%s%s",
              Lunar_MonthString[ld.Month], Lunar_DateString[ld.Date]);
     u8g2_SetForegroundColor(&font, U_RED);
-    draw_text(&font, 8 + text_w(&font, mtitle, 1) + 12, TITLE_H + 16,
-              lunar_full, 1);
+    draw_text(&font, 8 + text_w(&font, mtitle, ts) + 12, mtitle_y,
+              lunar_full, ts);
 
     /* 星期栏 */
-    int wh_y = TITLE_H + 22, wh_h = 20;
+    int wh_y = TITLE_H + (xl ? 46 : 22), wh_h = xl ? 36 : 20;
     int cal_top = wh_y + wh_h + 2;
     int cal_margin = 4;
     int colw = (cal_w - cal_margin * 2) / 7;
     static const char *wd_short[7] = {"日","一","二","三","四","五","六"};
     u8g2_SetFont(&font, u8g2_font_wqy16_t_gb2312a);
-    for (int c = 0; c < 7; c++) {
-        u8g2_SetForegroundColor(&font,
-            (c == 0 || c == 6) ? U_RED : U_BLACK);
-        int tw = text_w(&font, wd_short[c], 1);
-        int cx = cal_margin + c * colw + colw / 2;
-        draw_text(&font, cx - tw / 2, wh_y + 14, wd_short[c], 1);
+    if (xl) {
+        fill_rect(0, wh_y, cal_w - 1, wh_y + wh_h - 1, CLR_BLACK);
+        fill_rect(0, wh_y, cal_margin + colw - 1, wh_y + wh_h - 1, CLR_RED);
+        fill_rect(cal_margin + 6 * colw, wh_y, cal_w - 1, wh_y + wh_h - 1,
+                  CLR_RED);
     }
-    fill_rect(0, wh_y + wh_h, cal_w, wh_y + wh_h, CLR_BLACK);
+    for (int c = 0; c < 7; c++) {
+        if (xl) {
+            u8g2_SetForegroundColor(&font, U_WHITE);
+            int tw = text_w(&font, wd_short[c], 2);
+            int cx = cal_margin + c * colw + colw / 2;
+            draw_text(&font, cx - tw / 2, wh_y + 31, wd_short[c], 2);
+        } else {
+            u8g2_SetForegroundColor(&font,
+                (c == 0 || c == 6) ? U_RED : U_BLACK);
+            int tw = text_w(&font, wd_short[c], 1);
+            int cx = cal_margin + c * colw + colw / 2;
+            draw_text(&font, cx - tw / 2, wh_y + 14, wd_short[c], 1);
+        }
+    }
+    if (!xl) fill_rect(0, wh_y + wh_h, cal_w, wh_y + wh_h, CLR_BLACK);
 
     /* 日格:数字 2x(36px), 今日黑底白字, 待办红框(用户裁决 11-18) */
     static const int mdays[] = {31,28,31,30,31,30,31,31,30,31,30,31};
@@ -898,10 +940,12 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     int nrows = (fw + dim + 6) / 7;
     int cal_bottom = epd_height() - 4;
     int rowh = (cal_bottom - cal_top) / nrows;
-    int ns = 2;           /* 数字 2x(32px), wqy16 统一透明模式(用户裁决 11-18) */
-    int sq = 44;          /* 今日高亮块(用户裁决:框再大一些) */
+    int ns = xl ? 1 : 2;  /* 数字 2x(32px), wqy16 统一透明模式(用户裁决 11-18) */
+    int sq = xl ? 50 : 44;  /* 今日高亮块(用户裁决:框再大一些) */
+    int day_dy = xl ? 21 : 14;  /* 数字基线相对格心 */
 
-    u8g2_SetFont(&font, u8g2_font_wqy16_t_gb2312a);
+    u8g2_SetFont(&font, xl ? u8g2_font_logisoso42_tn
+                           : u8g2_font_wqy16_t_gb2312a);
     u8g2_SetFontMode(&font, 1);
     for (int d = 1; d <= dim; d++) {
         int col = (fw + d - 1) % 7, row = (fw + d - 1) / 7;
@@ -919,7 +963,7 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
                 (col == 0 || col == 6) ? U_RED : U_BLACK);
         }
         int nw = text_w(&font, nb, ns);
-        draw_text(&font, cx - nw / 2, cy + 7 * ns, nb, ns);
+        draw_text(&font, cx - nw / 2, cy + day_dy, nb, ns);
     }
     u8g2_SetForegroundColor(&font, U_BLACK);
 
@@ -947,6 +991,13 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
 
     /* ---- 右栏:天气(无图标,纯文字) ---- */
     int ry = TITLE_H + 12;
+    /* 右栏正文：XL 用 Hiragino Sans GB W3 22px 原生点阵(用户 12-21 四轮：16px 太小
+     * → ×2 与标题同大 → 3/2 缩放"很难看" → 宋体 22 → 选⑤黑体 22)，行距 36；
+     * SMALL/LARGE 维持 wqy16 1x/24。 */
+    const int bn = 1, bd = 1;
+    const int lh = xl ? 36 : 24, lbase = xl ? 20 : 14;   /* hiragino22 ascent 20 */
+    const uint8_t *body_font = xl ? u8g2_font_hiragino22b_t_gb2312a
+                                 : u8g2_font_wqy16_t_gb2312a;
     cJSON *wx = cJSON_GetObjectItem(dash, "weather");
     u8g2_SetFont(&font, u8g2_font_wqy16_t_gb2312a);
     if (cJSON_IsObject(wx)) {
@@ -956,25 +1007,28 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
         cJSON *hu = cJSON_GetObjectItem(wx, "humidity");
         if (cJSON_IsString(dsc)) desc = dsc->valuestring;
 
-        /* 温度大字(红色) */
-        char tbuf[16];
-        snprintf(tbuf, sizeof(tbuf), "%d°",
-                 cJSON_IsNumber(tc) ? (int)tc->valuedouble : 0);
-        u8g2_SetForegroundColor(&font, U_RED);
-        draw_text(&font, right_x + 4, ry + 20, tbuf, 2);
+        /* 温度大字(红色)；缺数据不画——此前 None→"0°" 误显(12-21 实录) */
+        if (cJSON_IsNumber(tc)) {
+            char tbuf[16];
+            snprintf(tbuf, sizeof(tbuf), "%d°", (int)tc->valuedouble);
+            u8g2_SetForegroundColor(&font, U_RED);
+            draw_text(&font, right_x + 4, ry + 20, tbuf, 2);
+        }
 
         /* 天气描述 */
         u8g2_SetForegroundColor(&font, U_BLACK);
-        draw_text(&font, right_x + 70, ry + 14, desc, 1);
+        u8g2_SetFont(&font, body_font);
+        draw_text_r(&font, right_x + 70, ry + lbase, desc, bn, bd);
 
         if (cJSON_IsNumber(hu)) {
             char hbuf[20];
             snprintf(hbuf, sizeof(hbuf), "湿度 %d%%", (int)hu->valuedouble);
-            draw_text(&font, right_x + 70, ry + 34, hbuf, 1);
+            draw_text_r(&font, right_x + 70, ry + (xl ? 46 : 34), hbuf, bn, bd);
         }
     } else {
         u8g2_SetForegroundColor(&font, U_BLACK);
-        draw_text(&font, right_x + 4, ry + 8, "天气待开通", 1);
+        u8g2_SetFont(&font, body_font);
+        draw_text_r(&font, right_x + 4, ry + (xl ? lbase : 8), "天气待开通", bn, bd);
     }
     ry += 56;
     fill_rect(right_x, ry, epd_width() - 4, ry, CLR_BLACK);
@@ -991,14 +1045,17 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
     u8g2_SetForegroundColor(&font, U_BLACK);
     ry += 42;
 
+    u8g2_SetFont(&font, body_font);
     cJSON *todos = cJSON_GetObjectItem(dash, "todos");
     int line_count = 0;
-    int max_lines = 9;
+    /* XL：24px 行距 36 下 8 行刚好到底（9 行溢出 ~14px）→ 总 8、今日 ≤5，
+     * 近期补满（今日 4→近期 4，今日 5→近期 3）；SMALL/LARGE 维持 9/6。 */
+    int max_lines = xl ? 8 : 9;
     if (cJSON_IsArray(todos)) {
         cJSON *it;
-        /* 今日:time+text, 最多 6 行 */
+        /* 今日:time+text, 最多 6 行(XL 5) */
         cJSON_ArrayForEach(it, todos) {
-            if (line_count >= 6 || line_count >= max_lines) break;
+            if (line_count >= (xl ? 5 : 6) || line_count >= max_lines) break;
             cJSON *tdy = cJSON_GetObjectItem(it, "today");
             if (!cJSON_IsTrue(tdy)) continue;
             cJSON *tm = cJSON_GetObjectItem(it, "time");
@@ -1009,18 +1066,19 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
             char line[48];
             snprintf(line, sizeof(line), "%s %s", tms,
                      tx->valuestring);
-            utf8_trunc_to_width(&font, line, right_w - 8);
-            draw_text(&font, right_x + 4, ry + 14, line, 1);
-            ry += 24;
+            utf8_trunc_to_width_r(&font, line, right_w - 8, bn, bd);
+            draw_text_r(&font, right_x + 4, ry + lbase, line, bn, bd);
+            ry += lh;
             line_count++;
         }
     }
     if (line_count == 0) {
-        draw_text(&font, right_x + 4, ry + 14, "今天没有安排", 1);
-        ry += 22;
+        /* XL: 24px——1x 16px"比较小、比较浅"、×2 又与标题同大(用户 12-21 两轮) */
+        draw_text_r(&font, right_x + 4, ry + lbase, "今天没有安排", bn, bd);
+        ry += lh;
     }
-    /* 分隔 */
-    ry += 4;
+    /* 分隔 —— XL 两块之间留 16px(用户 12-21:先要空行, 字体放大后 28px 又太大) */
+    ry += 4 + (xl ? 12 : 0);
 
     /* 近期:date+text, 补满到 9 行 */
     cJSON *upc = cJSON_GetObjectItem(dash, "upcoming");
@@ -1033,6 +1091,7 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
         draw_text(&font, right_x + 7, ry + 24, "近期待办", 2);  /* 伪粗体 */
         u8g2_SetForegroundColor(&font, U_BLACK);
         ry += 42;
+        u8g2_SetFont(&font, body_font);
         cJSON *it;
         cJSON_ArrayForEach(it, upc) {
             if (line_count >= max_lines) break;
@@ -1044,9 +1103,9 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
             char line[48];
             snprintf(line, sizeof(line), "%s %s", dts,
                      tx->valuestring);
-            utf8_trunc_to_width(&font, line, right_w - 8);
-            draw_text(&font, right_x + 4, ry + 14, line, 1);
-            ry += 24;
+            utf8_trunc_to_width_r(&font, line, right_w - 8, bn, bd);
+            draw_text_r(&font, right_x + 4, ry + lbase, line, bn, bd);
+            ry += lh;
             line_count++;
         }
     }
@@ -1055,6 +1114,8 @@ static void render_dashboard(uint8_t *bw, uint8_t *red, const char *payload)
 }
 
 static void utf8_trunc_to_width(u8g2_font_t *font, char *s, int max_w);
+static void utf8_trunc_to_width_r(u8g2_font_t *font, char *s, int max_w,
+                                   int num, int den);
 
 static void render_month_view(uint8_t *bw, uint8_t *red, const char *payload)
 {
@@ -1076,15 +1137,21 @@ static void render_month_view(uint8_t *bw, uint8_t *red, const char *payload)
 
 /* ---- todo 表格页(用户裁决 10-30:日期|时间|事项 三列,今天红/未来黑) ---- */
 
-static void utf8_trunc_to_width(u8g2_font_t *font, char *s, int max_w)
+static void utf8_trunc_to_width_r(u8g2_font_t *font, char *s, int max_w,
+                                   int num, int den)
 {
-    while (*s && text_w(font, s, 1) > max_w) {
+    while (*s && text_w_r(font, s, num, den) > max_w) {
         int len = (int)strlen(s);
         while (len > 0 && (s[len - 1] & 0xC0) == 0x80) len--;
         if (len > 0) len--;
         if (len <= 0) { s[0] = '\0'; break; }
         s[len] = '\0';
     }
+}
+
+static void utf8_trunc_to_width(u8g2_font_t *font, char *s, int max_w)
+{
+    utf8_trunc_to_width_r(font, s, max_w, 1, 1);
 }
 
 static void render_todo_table(uint8_t *bw, uint8_t *red, const char *payload)

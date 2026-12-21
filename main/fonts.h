@@ -35,4 +35,9 @@ extern const uint8_t u8g2_font_helvB14_tn[] U8G2_FONT_SECTION("u8g2_font_helvB14
 extern const uint8_t u8g2_font_helvB18_tn[] U8G2_FONT_SECTION("u8g2_font_helvB18_tn");
 // 7.5" XL 日期数字原生 54px(替代 helvB18 ×3 放大)
 extern const uint8_t u8g2_font_logisoso54_tn[] U8G2_FONT_SECTION("u8g2_font_logisoso54_tn");
+// 7.5" XL dash 紧凑月历日期数字原生 42px(比 wqy16×2 的 32px 稍大, 不放大)
+extern const uint8_t u8g2_font_logisoso42_tn[] U8G2_FONT_SECTION("u8g2_font_logisoso42_tn");
+// 7.5" XL 右栏正文: Hiragino Sans GB W6 22px 原生点阵 gb2312a(4043 字形)——
+// tools/font/make_cjk_bdf.py(Pillow 单色渲染→BDF) + u8g2 bdfconv 生成, 配方见该目录 README
+extern const uint8_t u8g2_font_hiragino22b_t_gb2312a[] U8G2_FONT_SECTION("u8g2_font_hiragino22b_t_gb2312a");
 #endif
