@@ -15,7 +15,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/timers.h"
 #include "mdns.h"
-#include "wifi_creds.h"
+#include "creds.h"
 #include "identity.h"
 #include "evlog.h"
 #include "board_config.h"

@@ -11,7 +11,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
-#include "mqtt_creds.h"
 #include "identity.h"
 #include "evlog.h"
 #include "audio_impact.h"

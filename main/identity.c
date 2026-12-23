@@ -6,8 +6,7 @@
 #include "esp_log.h"
 #include "nvs.h"
 #include "sdkconfig.h"
-#include "mqtt_creds.h"
-#include "wifi_creds.h"
+#include "creds.h"
 
 static const char *TAG = "identity";
 
